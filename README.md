@@ -4,7 +4,17 @@
 
 《魔兽世界：无限》国服手柄聊天插件，支持频道轮盘、密语联系人、语音输入和聊天浏览。
 
-### 关于这个版本
+## 界面预览
+
+以下画面由 `1.0.0-zhCN.36` 的 Lua 测试界面渲染，并非游戏实机截图。联系人和聊天消息均为虚构示例。
+
+| 频道轮盘 · 选中「密语」 | 密语轮盘 · 固定好友与最近联系人 |
+| :---: | :---: |
+| ![九格频道轮盘，左下方的密语扇区高亮](docs/screenshots/channels.jpg) | ![两位固定好友和六位最近联系人，圆心显示最近密语对象青枫](docs/screenshots/whispers.jpg) |
+| **常用命令 · 选中「跟随」** | **草稿编辑 · 短按 R3 后向上拨动** |
+| ![常用命令轮盘，正上方的跟随扇区高亮](docs/screenshots/commands.jpg) | ![编辑圆心的删除动作高亮，下方为清空，再按 R3 退出](docs/screenshots/edit.jpg) |
+
+## 关于这个版本
 
 ChatCat 早期版本基于 PadPilot 的 [VoiceWheel](https://www.curseforge.com/wow/addons/padpilot-voicewheel) 开展手柄交互实验。感谢原作者的启发。这是非官方项目，不代表原作者或暴雪。
 
@@ -27,6 +37,8 @@ ChatCat 早期版本基于 PadPilot 的 [VoiceWheel](https://www.curseforge.com/
 非战斗状态、手柄聊天输入框聚焦且轮盘开启时，**LB / RB** 临时绑定到停靠栏中上一个 / 下一个原生聊天标签按钮，按实际排列顺序切换，到两端不循环。只绑定普通肩键，不写入已保存的按键配置。切页后重新关联输入框，取消旧窗口未确认的轮盘操作。失焦、打开菜单、预览或进入战斗时释放临时绑定。没有可用的相邻标签时由游戏处理，不从 Lua 主动调用切页或焦点函数。
 
 ## 聊天浏览
+
+![聊天浏览示例：黄箭头指向青枫 归舟的发言，顶部显示密语、邀请、屏蔽和举报四个操作](docs/screenshots/browse.jpg)
 
 - 非战斗状态下打开聊天框，长按 R3 约 0.4 秒进入浏览，松开。浏览外仍可短按 R3 编辑。
 - 浏览时右摇杆只响应上下，按住加速；左右拨动不执行操作。保留静态黄箭头和滚动锁。每次按 **R3** 选中最新一条，仍在浏览；新消息不会自动抢走选中项。不另设退出浏览键。
@@ -58,7 +70,7 @@ ChatCat 早期版本基于 PadPilot 的 [VoiceWheel](https://www.curseforge.com/
 
 ## 安装和测试
 
-将根目录下的 `.toc`、六个 `.lua` 和 `Textures` 放在 `_forever_/Interface/AddOns/ChatCat/`，重启客户端。`tests`、`tools`、`ChatCat.png`、`.git` 和本文件无需安装。
+将根目录下的 `.toc`、六个 `.lua` 和 `Textures` 放在 `_forever_/Interface/AddOns/ChatCat/`，重启客户端。`docs`、`tests`、`tools`、`ChatCat.png`、`.git` 和本文件无需安装。
 
 ### 从 PadPilotVoiceWheel 升级
 
