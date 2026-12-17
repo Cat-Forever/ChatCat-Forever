@@ -1,0 +1,766 @@
+-- D-pad: left whispers, right invites, up ignores and down opens a chat report.
+-- Never parse message bodies, open a menu, move the cursor or send a draft.
+local addonName, addon = ...
+local hudSheet = "Interface\\AddOns\\" .. addonName .. "\\Textures\\browse_hud.tga"
+local B = {}
+addon.Browse = B
+local view, panel, marker, title, hint
+local min, max = math.min, math.max
+
+local function public(value)
+    if issecretvalue and issecretvalue(value) then return nil end
+    if type(value) == "table" and canaccesstable and not canaccesstable(value) then return nil end
+    return value
+end
+local function query(fn, ...)
+    if type(fn) ~= "function" then return nil end
+    local ok, value = pcall(fn, ...)
+    if ok then return public(value) end
+end
+local function name(value)
+    value = public(value)
+    if type(value) == "string" and value ~= "" and #value <= 180 and not value:find("[|%c]") then
+        return value
+    end
+end
+local function chatFor(edit)
+    local owner = edit.chatFrame
+    local dock = (owner and owner.isDocked and owner.dock) or (not owner and GENERAL_CHAT_DOCK)
+    local frame = (dock and (query(FCFDock_GetSelectedWindow, dock) or dock.selected)) or owner
+        or SELECTED_CHAT_FRAME or DEFAULT_CHAT_FRAME or ChatFrame1
+    if frame and frame.GetNumMessages and frame.GetScrollOffset and frame.SetScrollOffset
+        and (not frame.IsVisible or frame:IsVisible()) then return frame end
+end
+
+-- SmartNavigation also consumes the right axis, independently of our stick
+-- listener. Detach only this chat panel, never a different UI's scroll frame.
+-- SetScrollAllowed gates ScrollByAmount; our explicit SetScrollOffset still works.
+local deferredScroll
+local observed = setmetatable({}, {__mode = "k"})
+local function afterMessage(frame)
+    -- Adjust before the native display pass, even at offset zero. No message
+    -- text is read from the hook, and it is inert outside this one session.
+    if view and view.frame == frame and not (InCombatLockdown and InCombatLockdown()) then
+        pcall(B.PinViewport)
+    end
+end
+local function lockScroll(v)
+    local frame, nav = v.frame, SmartNavigation
+    v.offset = frame:GetScrollOffset()
+    if not observed[frame] and hooksecurefunc and frame.AddMessage then
+        observed[frame] = pcall(hooksecurefunc, frame, "AddMessage", afterMessage)
+    end
+    if frame.SetScrollAllowed and query(frame.IsScrollAllowed, frame) then
+        v.restoreAllowed = pcall(frame.SetScrollAllowed, frame, false)
+    end
+    local info = nav and query(nav.GetPanelInfo, nav, frame, true)
+    if info and info.currentScrollFrame == frame and nav.SetScrollFrameForFrame then
+        v.panelInfo = info
+        pcall(nav.SetScrollFrameForFrame, nav, frame, nil)
+    end
+end
+local function unlockScroll(v)
+    local frame, nav = v.frame, SmartNavigation
+    if v.restoreAllowed and query(frame.IsScrollAllowed, frame) == false then
+        pcall(frame.SetScrollAllowed, frame, true)
+    end
+    if v.panelInfo and nav and query(nav.GetPanelInfo, nav, frame, true) == v.panelInfo
+        and v.panelInfo.currentScrollFrame == nil then
+        pcall(nav.SetScrollFrameForFrame, nav, frame, frame)
+    end
+end
+function B.RestoreScrolling()
+    if deferredScroll and not (InCombatLockdown and InCombatLockdown()) then
+        local old = deferredScroll
+        deferredScroll = nil
+        unlockScroll(old)
+    end
+end
+
+-- GetMessageInfo is oldest-first; the native buffer and visibleLines are
+-- newest-first. Use the entry itself as an opaque, session-only identity,
+-- even when the buffer is full or two senders posted identical text.
+local function metadata(frame, count, rank)
+    if not frame.GetMessageInfo then return end
+    local event, args = select(8, frame:GetMessageInfo(count - rank + 1))
+    return public(event), public(args)
+end
+local function keyAt(frame, count, rank)
+    if rank < 1 or rank > count then return nil end
+    local buffer = public(frame.historyBuffer)
+    if buffer and buffer.GetEntryAtIndex then
+        return public(buffer:GetEntryAtIndex(rank))
+    end
+    local _, args = metadata(frame, count, rank)
+    if type(args) == "table" then return args end
+end
+local function relocate(v, count)
+    if not v.rank then return min(count, v.frame:GetScrollOffset() + 1) end
+    if not v.key then return min(count, v.rank + max(0, count - v.count)) end
+    local frame, rank = v.frame, v.rank
+    if keyAt(frame, count, rank) == v.key then return rank end
+    -- Fast path for appended messages, including the circular buffer at capacity.
+    local guess = rank + max(1, count - v.count)
+    if keyAt(frame, count, guess) == v.key then return guess end
+    for i = 1, count do
+        if keyAt(frame, count, i) == v.key then return i end
+    end
+end
+
+local playerEvents = {}
+for kind in ("SAY YELL PARTY PARTY_LEADER RAID RAID_LEADER RAID_WARNING GUILD OFFICER " ..
+    "WHISPER CHANNEL INSTANCE_CHAT INSTANCE_CHAT_LEADER EMOTE TEXT_EMOTE BATTLEGROUND " ..
+    "BATTLEGROUND_LEADER COMMUNITIES_CHANNEL"):gmatch("%S+") do
+    playerEvents["CHAT_MSG_" .. kind] = true
+end
+-- The native full name is the action target. Never create a name from a
+-- display label, concatenate the two components, or append the local realm.
+local function regional(value)
+    return addon.Whispers and addon.Whispers.UsesSurnames(value)
+end
+local function namePart(s)
+    return name(s) and not s:find("[%s:#/%-]")
+end
+local function splitFull(s)
+    if not name(s) then return end
+    local c = Constants and Constants.CharacterNameSeparatorConsts
+    local sep = (c and c.CHARACTERNAME_SURNAME_SEPARATOR) or " "
+    -- Chat event data can use an ASCII space even if a client helper
+    -- expects a different display separator. Keep the original spelling.
+    if s:find(" ",1,true) then sep = " " end
+    if type(sep) ~= "string" or sep == "" then return end
+    local first, last
+    if NameUtil and NameUtil.SplitPlayerNameIntoParts then
+        local ok, a, b = pcall(NameUtil.SplitPlayerNameIntoParts, s)
+        if ok then first, last = name(a), name(b) end
+    end
+    if not first or not last or first .. sep .. last ~= s then
+        local i, j = s:find(sep, 1, true)
+        if not i then return end
+        first, last = s:sub(1, i-1), s:sub(j+1)
+    end
+    if namePart(first) and namePart(last) and first .. sep .. last == s then return first, last end
+end
+local function fullTarget(raw, line, guid)
+    local first = splitFull(raw)
+    local live = line and name(query(C_ChatInfo and C_ChatInfo.GetChatLineSenderName, line))
+    local liveFirst = splitFull(live)
+    if first then
+        if liveFirst and raw:lower() ~= live:lower() then return nil, "发言人全名不一致" end
+        return raw
+    end
+    -- A first name on its own is ambiguous. Require the native chat line
+    -- or the exact player GUID to supply the rest; never search by nickname.
+    if not namePart(raw) then return nil, "无法读取发言人全名" end
+    if liveFirst then
+        if raw:lower() ~= liveFirst:lower() then return nil, "发言人姓名不一致" end
+        return live
+    end
+    if guid and guid:find("^Player%-") and UnitNameFromGUID then
+        local ok, full = pcall(UnitNameFromGUID, guid)
+        local fromGUID = ok and splitFull(full)
+        if fromGUID and fromGUID:lower() == raw:lower() then return full end
+    end
+    return nil, "只读到名字，缺少完整姓名"
+end
+local function sender(frame, count, rank)
+    local event, args = metadata(frame, count, rank)
+    if type(args) ~= "table" or not event then return "无发言人信息" end
+    local id = public(args[11])
+    local chat = C_ChatInfo
+    if type(id) ~= "number" or id <= 0 then id = nil end
+    if id and chat and query(chat.IsChatLineCensored, id) then return "受限消息" end
+    if event == "CHAT_MSG_WHISPER_INFORM" or event == "CHAT_MSG_BN_WHISPER_INFORM" then
+        return "我 · 发出的密语"
+    end
+    if event == "CHAT_MSG_BN_WHISPER" then
+        local uid = public(args[13])
+        local info = uid and query(C_BattleNet and C_BattleNet.GetAccountInfoByID, uid)
+        local tag = info and public(info.bnetAccountID) == uid and name(info.battleTag)
+        return tag and ("战网 · " .. tag) or "战网密语", nil, tag
+    end
+    if not playerEvents[event] then return "非玩家消息" end
+    -- Use only native sender metadata. A link embedded in message text is
+    -- not evidence of authorship. In particular, never parse chat bodies.
+    local guid = public(args[12]) or (id and query(chat and chat.GetChatLineSenderGUID, id))
+    local author = name(args[2])
+    if regional(author) then
+        local target = fullTarget(author, id, name(guid))
+        return target or author or "无发言人信息", target
+    end
+    if id and chat and (not author or not author:find("-",1,true)) then
+        local resolved = name(query(chat.GetChatLineSenderName, id))
+        if resolved then author = resolved end
+    end
+    if type(guid) == "string" and guid:find("^Player%-") and GetPlayerInfoByGUID then
+        local ok, _, _, _, _, _, player, realm = pcall(GetPlayerInfoByGUID, guid)
+        if ok and name(player) then
+            if name(realm) then
+                local full = player .. "-" .. realm
+                return full, full
+            end
+            if not author then author = player end
+        end
+    end
+    if not author then return "无发言人信息" end
+    if author:find("-",1,true) then return author, author end
+    local realm = name(query(GetNormalizedRealmName)) or name(query(GetRealmName))
+    -- Only the label gets an inferred realm. Never use a guessed realm for player actions.
+    return realm and (author .. "-" .. realm) or author, author
+end
+
+function B.MenuOpen()
+    local manager = query(Menu and Menu.GetManager)
+    return manager and query(manager.IsAnyMenuOpen, manager)
+end
+
+-- Resolve the person, not a formatted chat string. The row pins the sender;
+-- markup, channel decorations, body links and guessed realms are never targets.
+local controls = "|cffffd477←|r 密语    |cffffd477→|r 邀请    |cffffd477↑|r 屏蔽    |cffffd477↓|r 举报"
+local function feedback(v, text)
+    if not v or view ~= v then return end
+    v.hintTime = text and 2 or nil
+    hint:SetText(text or controls)
+end
+-- Explicitly legacy clients only: Name-Realm, not FirstName LastName.
+local function character(s)
+    s = name(s)
+    if not s or s:find("[:#/]") then return end
+    local who, realm = s:match("^([^%-]+)%-(.+)$")
+    who = who or s
+    if who:find("[%s%-]") then return end
+    if realm then
+        realm = realm:gsub("%s+", "")
+        if realm == "" then return end
+    end
+    return who, realm
+end
+local function playerTarget(raw, resolved, initial)
+    -- Match character and realm separately. Some APIs omit the local realm
+    -- or use a version of the realm name that includes display spaces.
+    local who, realm = character(raw)
+    if not who then return nil, "无法确认发言人的角色名" end
+    for _,other in ipairs({resolved or false, initial or false}) do
+        if other then
+            local player, server = character(other)
+            if not player or player:lower() ~= who:lower() then return nil, "发言人姓名不一致" end
+            if server and realm and server:lower() ~= realm:lower() then return nil, "发言人服务器不一致" end
+            realm = realm or server
+        end
+    end
+    local me = name(query(UnitName, "player"))
+    local home = name(query(GetNormalizedRealmName)) or name(query(GetRealmName))
+    if me and who == me and (not realm or (home and realm == home:gsub("%s+", ""))) then
+        return nil, "这是你自己"
+    end
+    return realm and (who .. "-" .. realm) or who
+end
+local function resolve(v)
+    if not v or v ~= view or v.expired then return nil, "发言人已移出聊天记录" end
+    if not v.key then return nil, "未选中发言人" end
+    if v.key ~= v.markedKey or not marker:IsShown() then return nil, "箭头还没就位，请稍后再按" end
+    if not v.edit:HasFocus() or chatFor(v.edit) ~= v.frame then return nil, "聊天窗口已切换" end
+    if addon.preview or addon.db.diagnosticVisualOnly or not addon.db.autoOpen then return nil, "当前为只读模式" end
+    if InCombatLockdown and InCombatLockdown() then return nil, "战斗中无法操作" end
+    if B.MenuOpen() then return nil, "请先关闭其他菜单" end
+    local chat = C_ChatInfo
+    if v.restricted or (chat and chat.InChatMessagingLockdown and query(chat.InChatMessagingLockdown) ~= false) then
+        return nil, "游戏暂时限制聊天操作"
+    end
+    local frame = v.frame
+    local count = frame:GetNumMessages()
+    local rank = relocate(v, count)
+    if not rank or keyAt(frame,count,rank) ~= v.key then return nil, "发言人已移出聊天记录" end
+    local event, args = metadata(frame,count,rank)
+    local bn = event == "CHAT_MSG_BN_WHISPER"
+    if event == "CHAT_MSG_WHISPER_INFORM" or event == "CHAT_MSG_BN_WHISPER_INFORM" then return nil, "这是你发出的密语" end
+    if not bn and not playerEvents[event] then return nil, "没有可操作的玩家" end
+    if type(args) ~= "table" or public(args[6]) == "GM" then return nil, "无法读取发言人信息" end
+    local line = public(args[11])
+    if line ~= v.line or event ~= v.event then return nil, "发言人信息已变化，请重新选择" end
+    local hasLine = type(line) == "number" and line > 0
+    if hasLine and chat and chat.IsChatLineCensored and query(chat.IsChatLineCensored,line) ~= false then
+        return nil, "发言人信息受限"
+    end
+    if bn then
+        local uid = public(args[13])
+        if type(uid) ~= "number" or uid <= 0 or uid ~= v.uid then return nil, "无法确认战网账号" end
+        if BNIsSelf and query(BNIsSelf,uid) ~= false then return nil, "无法操作自己的战网账号" end
+        local account = query(C_BattleNet and C_BattleNet.GetAccountInfoByID, uid)
+        if not account or public(account.bnetAccountID) ~= uid then return nil, "战网账号暂不可用" end
+        local tag = name(account.battleTag)
+        if not tag or not tag:find("#",1,true) then return nil, "战网昵称尚未加载" end
+        if v.tag and v.tag ~= tag then return nil, "战网身份已变化，请重新选择" end
+        return {uid=uid, name=tag}
+    end
+    local discord = public(args[18])
+    if (type(discord)=="table" and (public(discord.userID) or 0) ~= 0)
+        or (event == "CHAT_MSG_COMMUNITIES_CHANNEL" and (public(args[13]) or 0) ~= 0) then
+        return nil, "无法确认对应的游戏角色"
+    end
+    local raw, guid = name(args[2]), name(args[12])
+    if guid ~= v.guid or raw ~= v.raw then return nil, "发言人已变化，请重新选择" end
+    local validLine = hasLine and (not chat or not chat.IsValidChatLine or query(chat.IsValidChatLine,line) == true)
+    local live = validLine and name(query(chat and chat.GetChatLineSenderGUID,line)) or nil
+    if live and guid and guid ~= live then return nil, "角色身份不一致" end
+    guid = guid or live
+    if guid and not guid:find("^Player%-") then return nil, "发言人不是玩家角色" end
+    if guid and guid == query(UnitGUID,"player") then return nil, "这是你自己" end
+    -- A preserved native sender GUID can still identify an older player even
+    -- when the transient chat-line lookup has expired. Never use just a label.
+    if not validLine and not guid then return nil, "发言人记录已过期" end
+    if regional(raw) then
+        local target, why = fullTarget(raw, validLine and line or nil, guid)
+        if not target then return nil, why end
+        if not v.target or v.target:lower() ~= target:lower() then return nil, "发言人全名有变化，请重新选择" end
+        local first, last = splitFull(target)
+        local me = name(query(NameUtil and NameUtil.GetUnmodifiedUnitFullName, "player"))
+            or name(query(UnitName,"player"))
+        if (me and me:lower() == target:lower()) or query(NameUtil and NameUtil.IsPlayerMe,first,last) then
+            return nil, "这是你自己"
+        end
+        return {guid=guid, name=target}
+    end
+    local resolved
+    if validLine then
+        local _, target = sender(frame,count,rank)
+        resolved = target
+    elseif guid and GetPlayerInfoByGUID then
+        local ok, _, _, _, _, _, who, realm = pcall(GetPlayerInfoByGUID,guid)
+        if ok and name(who) then resolved = name(realm) and who .. "-" .. realm or who end
+    end
+    local target, why = playerTarget(raw, resolved, v.target)
+    if not target then return nil, why end
+    return {guid=guid, name=target}
+end
+
+-- A Battle.net whisper identifies an account, not necessarily a single WoW
+-- character. Do not pick a random session or treat a BattleTag as a unit.
+local function gameFor(target)
+    local bn = C_BattleNet
+    local index = query(BNGetFriendIndex, target.uid)
+    if type(index) ~= "number" or index < 1 or not bn then return end
+    local function sameFriend()
+        local friend = query(bn.GetFriendAccountInfo, index)
+        return friend and public(friend.bnetAccountID) == target.uid and name(friend.battleTag) == target.name
+    end
+    if not sameFriend() or (CanGroupWithAccount and query(CanGroupWithAccount, target.uid) ~= true) then return end
+    local found, guid
+    for i=1, (query(bn.GetFriendNumGameAccounts,index) or 0) do
+        local game = query(bn.GetFriendGameAccountInfo,index,i)
+        if not game then return end
+        if public(game.clientProgram) == (BNET_CLIENT_WOW or "WoW") and public(game.isOnline) == true
+            and public(game.isInCurrentRegion) == true and public(game.hasRealmInfo) == true
+            and WOW_PROJECT_ID and public(game.wowProjectID) == WOW_PROJECT_ID then
+            if found then return nil, "战网好友有多个在线角色，无法确定邀请对象" end
+            found, guid = public(game.gameAccountID), name(game.playerGuid)
+            if type(found) ~= "number" or found <= 0 or not guid or not guid:find("^Player%-") then return end
+        end
+    end
+    if found and sameFriend() and guid ~= query(UnitGUID,"player") then return found, nil, guid end
+end
+
+-- These three actions are synchronous, from one fresh D-pad press. Resolve
+-- the highlighted person and check permissions before giving up chat focus.
+local function actionTarget(v)
+    if not v then return end
+    v.direction = nil
+    local target, why = resolve(v)
+    if not target then feedback(v, why); return end
+    if addon.db.diagnosticNoCommands then feedback(v, "当前已禁用玩家操作"); return end
+    return target
+end
+local function actionError(text)
+    if UIErrorsFrame then UIErrorsFrame:AddMessage("聊天轮盘：" .. text, 1, .72, .35) end
+end
+local function leaveChat(v)
+    local edit = v.edit
+    if view ~= v or not edit:HasFocus() or chatFor(edit) ~= v.frame then return false end
+    -- Unbind before opening a native prompt. ClearFocus uses the game's own
+    -- focus-loss path; DeactivateChat can erase drafts, so only use that
+    -- fallback for an empty box. Never send text or touch another chat box.
+    addon.HideWheel()
+    if query(edit.HasFocus, edit) and edit.ClearFocus then pcall(edit.ClearFocus, edit) end
+    if query(edit.HasFocus, edit) and query(edit.GetText, edit) == "" and ChatFrameUtil and ChatFrameUtil.DeactivateChat then
+        pcall(ChatFrameUtil.DeactivateChat, edit)
+    end
+    if query(edit.HasFocus, edit) ~= false then
+        actionError("未能退出聊天，操作已取消")
+        return false
+    end
+    return true
+end
+
+function B.Block()
+    local v = view
+    local target = actionTarget(v)
+    if not target then return end
+    if target.uid then
+        -- Battle.net blocking affects the entire account, so defer to the
+        -- native confirmation dialog. Never call SetBlocked ourselves.
+        if type(StaticPopup_Show) ~= "function" or type(BLOCK_FRIEND_CONFIRMATION) ~= "string" then
+            feedback(v, "当前无法打开战网屏蔽确认框"); return
+        end
+        local text = BLOCK_FRIEND_CONFIRMATION:format(target.name)
+        if not leaveChat(v) then return end
+        if not query(StaticPopup_Show, "CONFIRM_BLOCK_FRIEND", text, nil, target.uid) then
+            actionError("未能打开战网屏蔽确认框")
+        end
+        return
+    end
+    local friends = C_FriendList
+    if not friends or type(friends.AddIgnore) ~= "function" then feedback(v, "当前无法屏蔽玩家"); return end
+    local ignored = (target.guid and query(friends.IsIgnoredByGuid, target.guid))
+        or query(friends.IsOnIgnoredList, target.name)
+    if not leaveChat(v) then return end
+    -- Add only, never toggle: repeated input must not remove a prior block.
+    if ignored then actionError("该玩家已在屏蔽列表中"); return end
+    if query(friends.AddIgnore, target.name) ~= true then actionError("未能添加屏蔽，请检查游戏提示") end
+end
+
+function B.Report()
+    local v = view
+    local target = actionTarget(v)
+    if not target then return end
+    -- A chat report must refer to this exact chat line. Never substitute a
+    -- standalone GUID, the current target or another line from the same player.
+    local line = v.line
+    if type(line) ~= "number" or line <= 0 or query(C_ChatInfo and C_ChatInfo.IsValidChatLine, line) ~= true then
+        feedback(v, "该发言已过期，无法举报"); return
+    end
+    local kind = Enum and Enum.ReportType and Enum.ReportType.Chat
+    if not kind or not ReportFrame or type(ReportFrame.InitiateReport) ~= "function" or not ReportInfo
+        or not PlayerLocation or not C_ReportSystem then feedback(v, "当前无法打开举报窗口"); return end
+    if query(ReportFrame.IsShown, ReportFrame) then feedback(v, "请先处理当前举报"); return end
+    local loc = query(PlayerLocation.CreateFromChatLineID, PlayerLocation, line)
+    if not loc or query(loc.IsValid,loc) ~= true or query(loc.IsChatLineID,loc) ~= true
+        or query(C_ReportSystem.CanReportPlayer,loc) ~= true then
+        feedback(v, "游戏不允许举报该发言"); return
+    end
+    local info = query(ReportInfo.CreateReportInfoFromType, ReportInfo, kind)
+    if not info then feedback(v, "无法创建聊天举报"); return end
+    if not leaveChat(v) then return end
+    -- Only launch the native form. The player chooses reasons and submits.
+    local ok, result = pcall(ReportFrame.InitiateReport, ReportFrame, info, target.name, loc, target.uid ~= nil)
+    if not ok or result == false then actionError("未能打开举报窗口") end
+end
+
+function B.Invite()
+    local v = view
+    local target = actionTarget(v)
+    if not target then return end
+    local party = C_PartyInfo
+    if not party then feedback(v, "当前客户端不支持邀请"); return end
+    if query(party.IsPartyFull) then feedback(v, "队伍已满"); return end
+    if party.CanInvite and query(party.CanInvite) ~= true then feedback(v, "当前没有邀请权限"); return end
+    local fn, value, guid = party.InviteUnit, target.name, target.guid
+    if target.uid then
+        local gameID, reason, playerGUID = gameFor(target)
+        if not gameID then feedback(v, reason or "没有可确认的在线魔兽角色"); return end
+        fn, value, guid = C_BattleNet.InviteFriend, gameID, playerGUID
+    end
+    if guid and query(party.IsGUIDInGroup, guid) then feedback(v, "该玩家已在队伍中"); return end
+    if type(fn) ~= "function" then feedback(v, "当前客户端不支持邀请"); return end
+    if not leaveChat(v) then return end
+    local ok, result = pcall(fn, value)
+    -- InviteUnit has no acknowledgement. Do not claim server-side success
+    -- or handle the game's own confirmation prompts on the user's behalf.
+    if not ok or result == false then actionError("邀请未能发起") end
+end
+
+function B.Whisper()
+    local v = view
+    if not v then return end
+    v.direction = nil
+    local target, why = resolve(v)
+    if not target then feedback(v, why); return end
+    local ok, applied, reason = pcall(addon.Whispers.Apply, target.name, v.edit, target.uid)
+    if ok and applied then return true end
+    feedback(v, (ok and reason) or "无法切换密语对象")
+end
+
+-- Only borrow the static SmartNavigation cursor art. The live cursor frame
+-- owns focus and runs an intro animation, neither of which belongs here.
+local function focusArrow(texture)
+    for _, atlas in ipairs({"gamepad-largecursor-white", "gamepad-largecursor"}) do
+        local info = query(C_Texture and C_Texture.GetAtlasInfo, atlas)
+        if info and info.width and info.height and info.width > 0 and info.height > 0 then
+            local ok, applied = pcall(texture.SetAtlas, texture, atlas)
+            if ok and applied ~= false then
+                if atlas == "gamepad-largecursor-white" then
+                    local color = GAMEPAD_SMARTNAV_CURSOR_COLOR
+                    if color and color.GetRGB then texture:SetVertexColor(color:GetRGB())
+                    else texture:SetVertexColor(1, .82, .14) end
+                end
+                local extent = max(info.width, info.height)
+                return info.width / extent, info.height / extent
+            end
+        end
+    end
+    -- Independent gold pointer in the spare area of the nameplate sheet.
+    texture:SetTexture(hudSheet)
+    texture:SetTexCoord(832 / 1024, 896 / 1024, .25, .75)
+    return 1, 1
+end
+
+local function setTitle(text)
+    if title:GetText() ~= text then title:SetText(text) end
+end
+
+local function makeHUD()
+    local function box()
+        local f = CreateFrame("Frame", nil, UIParent)
+        f:SetFrameStrata("FULLSCREEN_DIALOG")
+        f:EnableMouse(false)
+        f:Hide()
+        return f
+    end
+    marker = box()
+    marker:SetClampedToScreen(true)
+    local arrow = marker:CreateTexture(nil, "ARTWORK")
+    arrow:SetAllPoints(marker)
+    marker.widthRatio, marker.heightRatio = focusArrow(arrow)
+
+    panel = box()
+    panel:SetSize(384, 64)
+    panel:SetClampedToScreen(true)
+    local bg = panel:CreateTexture(nil, "BACKGROUND")
+    bg:SetTexture(hudSheet)
+    bg:SetTexCoord(0, .75, 0, 1)
+    bg:SetAllPoints(panel)
+    local function label(y, font)
+        local text = panel:CreateFontString(nil, "OVERLAY", font)
+        text:SetSize(306, 20)
+        text:SetPoint("CENTER", panel, "CENTER", 0, y)
+        text:SetJustifyH("CENTER")
+        text:SetShadowOffset(1, -1)
+        text:SetWordWrap(false)
+        return text
+    end
+    title = label(11, "GameFontNormalLarge")
+    title:SetTextColor(1, .83, .46)
+    hint = label(-11, "GameFontHighlightSmall")
+    hint:SetText(controls)
+end
+
+-- Snapshot screen coordinates only. Do not reparent native font strings or
+-- anchor our frames to pooled chat rows. One row can contain wrapped text.
+local function bounds(obj, inheritedScale)
+    local top, bottom = query(obj.GetTop, obj), query(obj.GetBottom, obj)
+    if not top or not bottom or top <= bottom then return end
+    local objectScale = query(obj.GetEffectiveScale, obj)
+    local scale = objectScale and objectScale / UIParent:GetEffectiveScale() or inheritedScale or 1
+    return top * scale, bottom * scale, scale
+end
+local function position(v, frame)
+    local top, bottom, scale = bounds(frame)
+    local left, width = query(frame.GetLeft, frame), query(frame.GetWidth, frame)
+    if not top or not left or not width then
+        panel:ClearAllPoints()
+        panel:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 110)
+        v.width = nil
+        return
+    end
+    v.scale = scale
+    left, width = left * scale, width * scale
+    if v.left ~= left or v.width ~= width or v.top ~= top or v.bottom ~= bottom then
+        v.left, v.width, v.top, v.bottom = left, width, top, bottom
+        panel:ClearAllPoints()
+        panel:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", left + width / 2, top + 32)
+    end
+end
+local function mark(v, row, top, bottom)
+    -- Point at the start of a wrapped message, not its last line. Clip to
+    -- the viewport and snap to physical pixels so small layout shifts are inert.
+    local lines = max(1, query(row.GetNumLines, row) or 1)
+    local lineHeight = (top - bottom) / lines
+    top, bottom = min(top, v.top), max(bottom, v.bottom)
+    if top <= bottom then return end
+    local scale = UIParent:GetEffectiveScale()
+    local size = min(24, max(12, v.left - 2))
+    local x = math.floor((v.left - 2) * scale + .5) / scale
+    local y = math.floor((top - min(top - bottom, lineHeight) / 2) * scale + .5) / scale
+    if size ~= v.markSize then
+        marker:SetSize(size * marker.widthRatio, size * marker.heightRatio)
+        v.markSize = size
+    end
+    if x ~= v.markX or y ~= v.markY then
+        marker:SetPoint("RIGHT", UIParent, "BOTTOMLEFT", x, y)
+        v.markX, v.markY = x, y
+    end
+    v.markedKey = v.key
+    if not marker:IsShown() then marker:Show() end
+end
+local function scroll(v, offset)
+    local frame = v.frame
+    local limit = query(frame.GetMaxScrollRange, frame)
+    v.offset = max(0, min(offset, limit or (frame:GetNumMessages() - 1)))
+    offset = v.offset
+    if frame:GetScrollOffset() == offset then return end
+    if offset == 0 and frame.ScrollToBottom then frame:ScrollToBottom()
+    else
+        frame:SetScrollOffset(offset)
+        if frame.ResetAllFadeTimes then frame:ResetAllFadeTimes() end
+    end
+end
+local function refresh(v, move)
+    local frame = v.frame
+    local count, offset = frame:GetNumMessages(), v.offset
+    position(v, frame)
+    if count < 1 then
+        if v.key then feedback(v) end
+        v.key, v.rank, v.author, v.expired, v.markedKey = nil, nil, nil, nil, nil
+        v.offset = 0
+        marker:Hide(); setTitle("暂无消息"); return
+    end
+    -- R3 explicitly returns to live chat. If a line aged out, do not
+    -- substitute another speaker until the player deliberately navigates.
+    local rank
+    if move == 0 then rank, offset = 1, 0
+    elseif not v.expired then
+        rank = relocate(v, count)
+        -- A new message changes rank, not screen position. Ignore any native
+        -- right-stick displacement; only our own intended offset is authoritative.
+        if rank and v.rank then offset = offset + rank - v.rank end
+    end
+    if not rank then
+        if not v.expired then
+            feedback(v)
+            v.key, v.author, v.expired, v.markedKey = nil, nil, true, nil
+            if v.direction then v.direction = 0 end -- stop a held auto-repeat
+            marker:Hide(); setTitle("消息已移出记录")
+            return
+        end
+        if not move then return end
+        rank = move > 0 and count or 1
+    elseif move then
+        rank = max(1, min(count, rank + move))
+    end
+    local key = keyAt(frame, count, rank)
+    local restricted = query(C_ChatInfo and C_ChatInfo.InChatMessagingLockdown)
+    local changed = not v.author or key ~= v.key or v.restricted ~= restricted or (not key and rank ~= v.rank)
+    if changed then
+        local author
+        v.event, v.line, v.guid, v.uid = nil, nil, nil, nil
+        v.raw, v.target, v.tag = nil, nil, nil
+        if not restricted then
+            local ok, label, target, tag = pcall(sender, frame, count, rank)
+            if ok then author, v.target, v.tag = public(label), name(target), name(tag) end
+            local event, args = metadata(frame, count, rank)
+            if type(args) == "table" then
+                v.event, v.line, v.guid, v.uid = event, public(args[11]), name(args[12]), public(args[13])
+                v.raw = name(args[2])
+            end
+        end
+        feedback(v)
+        v.author = author or "受限消息"
+        setTitle(v.author)
+    end
+    v.rank, v.count, v.key, v.restricted, v.expired = rank, count, key, restricted, false
+
+    local rows = public(frame.visibleLines)
+    -- Without line geometry, scroll the selected message to the leading edge
+    -- instead of guessing a pixel height or drawing on the wrong line.
+    local capacity = rows and v.width and max(1, #rows) or 1
+    local wanted = min(rank - 1, max(offset, rank - capacity))
+    scroll(v, wanted)
+    offset = v.offset
+    local rowIndex = rank - offset
+    local row = rows and public(rows[rowIndex])
+    -- Keep the last committed arrow in place across transient native layout
+    -- passes. Never hide/show it per scroll tick or attach it to a recycled row.
+    if frame.isDisplayDirty or frame.isLayoutDirty then return end
+    if not rows or #rows == 0 or not v.width then marker:Hide(); return end
+    if not row then return end
+    local buffer = public(frame.historyBuffer)
+    if key and buffer and buffer.GetEntryAtIndex and public(row.messageInfo) ~= key then return end
+    local top, bottom = bounds(row, v.scale)
+    if not top then return end
+    if rowIndex > 1 and (top > v.top + .5 or bottom < v.bottom - .5) then
+        scroll(v, offset + 1)
+    else
+        mark(v, row, top, bottom)
+    end
+end
+
+function B.Stop()
+    local v = view
+    view = nil
+    if v then
+        -- Do not retain message handles or alter navigation in combat.
+        if InCombatLockdown and InCombatLockdown() then
+            deferredScroll = {frame=v.frame, restoreAllowed=v.restoreAllowed, panelInfo=v.panelInfo}
+        else
+            unlockScroll(v)
+        end
+    end
+    if marker then marker:Hide() end
+    if panel then panel:Hide() end
+    if title then title:SetText("") end
+end
+function B.Active() return view ~= nil end
+function B.Start(edit)
+    local frame = chatFor(edit)
+    if not frame then return false end
+    if not panel then makeHUD() end
+    B.RestoreScrolling()
+    view = { frame = frame, edit = edit }
+    feedback(view)
+    lockScroll(view)
+    refresh(view)
+    panel:Show()
+    return true
+end
+-- R3 is sampled at a lower frequency than native drawing. Correct external
+-- changes on the intervening frames too, without repeating a stick action.
+function B.PinViewport()
+    local v = view
+    if not v or v.expired or not v.rank then return end
+    local frame = v.frame
+    if not frame.isDisplayDirty and frame:GetScrollOffset() == v.offset then return end
+    if chatFor(v.edit) ~= frame then return end
+    local count = frame:GetNumMessages()
+    if count ~= v.count or (v.key and keyAt(frame, count, v.rank) ~= v.key) then
+        refresh(v)
+    elseif frame:GetScrollOffset() ~= v.offset then
+        scroll(v, v.offset)
+    end
+end
+function B.Latest()
+    local v = view
+    if not v or not v.edit:HasFocus() or chatFor(v.edit) ~= v.frame
+        or (InCombatLockdown and InCombatLockdown()) or B.MenuOpen() then return end
+    v.direction = nil
+    feedback(v)
+    refresh(v, 0)
+end
+function B.Stick(x, y, centered)
+    local v = view
+    if centered then v.direction = nil; return end
+    if math.abs(y) <= math.abs(x) * 1.15 then
+        if v.direction then v.direction = 0 end -- cancel repeat until neutral
+        return
+    end
+    if v.direction ~= nil or chatFor(v.edit) ~= v.frame then return end
+    v.direction = y > 0 and 1 or -1
+    v.held, v.delay = 0, .34
+    refresh(v, v.direction)
+end
+function B.Update(elapsed)
+    local v = view
+    if chatFor(v.edit) ~= v.frame then return false end
+    local move
+    if v.hintTime then
+        v.hintTime = v.hintTime - elapsed
+        if v.hintTime <= 0 then feedback(v) end
+    end
+    if v.direction and v.direction ~= 0 then
+        v.held, v.delay = v.held + elapsed, v.delay - elapsed
+        if v.delay <= 0 then
+            move = v.direction
+            v.delay = v.held < 1 and .16 or (v.held < 2 and .10 or .06)
+        end
+    end
+    refresh(v, move)
+    return true
+end
