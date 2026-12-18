@@ -53,7 +53,7 @@ local function MakeWhisperSettings(parent, generalPane)
     Button(pane,480,-157,132,'返回常规设置',close)
     Line(pane,'已固定 · 点击取消',26,-237)
     Line(pane,'好友列表 · 点击固定',320,-237)
-    local filter=CreateFrame('EditBox',nil,pane,'InputBoxTemplate')
+    local filter=CreateFrame('EditBox',addonName..'FriendFilter',pane,'InputBoxTemplate')
     filter:SetSize(130,25)
     filter:SetPoint('TOPLEFT',pane,'TOPLEFT',480,-230)
     filter:SetAutoFocus(false)
@@ -146,7 +146,8 @@ local function makeFavoriteSettings(root, general)
         unfocus()
         local values = {}
         for slot, row in pairs(rows) do
-            values[slot] = {label=row.label:GetText(), text=row.text:GetText()}
+            values[slot] = {label=row.label:GetText(), text=row.text:GetText(),
+                            direct=not row.forced and not not row.direct:GetChecked()}
         end
         local ok, err = Q.Save(values)
         if not ok then status:SetText('|cffff9678'..err..'|r'); return end
@@ -167,8 +168,9 @@ local function makeFavoriteSettings(root, general)
     Button(pane,482,-155,132,'返回常规设置',close)
     Line(pane,'正右固定为 Roll 点（1–100）。以下三个位置可独立设置，留空则隐藏。',26,-199,'GameFontHighlightSmall')
     Line(pane,'方向',27,-238)
-    Line(pane,'名称（最多 5 字）',124,-238)
-    Line(pane,'常用语或 /命令',259,-238)
+    Line(pane,'名称（限 5 字）',111,-238)
+    Line(pane,'常用语或 /命令',228,-238)
+    Line(pane,'直接发送',468,-238)
     for i,spec in ipairs(Q.slots) do
         local y, slot = -266-(i-1)*51, spec[1]
         local icon = pane:CreateTexture(nil,'ARTWORK')
@@ -176,16 +178,29 @@ local function makeFavoriteSettings(root, general)
         icon:SetSize(35,35)
         at(icon,pane,23,y+4)
         Line(pane,spec[2],65,y-7,'GameFontHighlight')
-        local row = { label=input(slot..'Name',128,y,104,Q.nameLimit),
-                      text=input(slot..'Text',260,y,270,Q.byteLimit) }
+        local row = { label=input(slot..'Name',115,y,92,Q.nameLimit),
+                      text=input(slot..'Text',232,y,218,Q.byteLimit) }
         rows[slot] = row
+        local direct = CreateFrame('CheckButton',addonName..'Favorite'..slot..'Direct',pane,'UICheckButtonTemplate')
+        row.direct = at(direct,pane,481,y+1)
+        direct:SetSize(29,29)
+        -- A fixed action is always checked. Never carry that automatic check
+        -- over to a normal phrase when the user replaces the command.
+        row.sync = function()
+            local forced = Q.AlwaysDirect(row.text:GetText())
+            if forced then direct:SetChecked(true)
+            elseif row.forced or row.text:GetText()=='' then direct:SetChecked(false) end
+            row.forced = forced
+            direct:SetEnabled(not forced)
+        end
+        row.text:SetScript('OnTextChanged',row.sync)
         Button(pane,548,y,64,'清除',function()
-            row.label:SetText('');row.text:SetText('');unfocus()
+            row.label:SetText('');row.text:SetText('');row.sync();unfocus()
             status:SetText('保存后，该位置将留空。')
         end)
     end
-    Line(pane,'常用语追加到草稿，不自动发送。除下列命令外，其他命令只填入空草稿，需手动确认。',26,-427,'GameFontHighlightSmall')
-    Line(pane,'回中直接执行：/roll（可指定范围）、/random、/follow、/reload、/reloadui。',26,-452,'GameFontHighlightSmall')
+    Line(pane,'勾选后，摇杆回中只发送该项内容，不会连同已有草稿一起发出。',26,-427,'GameFontHighlightSmall')
+    Line(pane,'不勾选则填入聊天框，等你确认。预览时不会发送。',26,-452,'GameFontHighlightSmall')
     Line(pane,'内容最多 255 字节。示例：名称填「集合」，内容填「我到门口了，等你们。」',26,-477,'GameFontDisableSmall')
     Button(pane,26,-537,176,'保存常用项',function() save(false) end)
     Button(pane,220,-537,190,'保存并预览常用页',function() save(true) end)
@@ -197,6 +212,8 @@ local function makeFavoriteSettings(root, general)
             local item = items[slot]
             row.label:SetText(item and item.label or '')
             row.text:SetText(item and item.text or '')
+            row.sync()
+            row.direct:SetChecked(row.forced or (item and item.direct) or false)
             if row.text.SetCursorPosition then row.text:SetCursorPosition(0) end
         end
         status:SetText('')

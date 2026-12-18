@@ -65,6 +65,8 @@ function methods:EnableGamePadStick(v)self.stickEnabled=v end
 for name in ('SetColorTexture SetSnapToPixelGrid SetTexelSnappingBias SetAllPoints SetBlendMode SetFrameStrata SetFrameLevel SetMovable SetClampedToScreen EnableMouse SetDrawLayer SetShadowOffset SetShadowColor SetTextColor SetJustifyH SetJustifyV RegisterForDrag RegisterForClicks SetHeight ClearAllPoints SetWordWrap SetChecked SetMinMaxValues SetValueStep SetValue'):gmatch('%S+') do
     methods[name]=function() end
 end
+function methods:SetChecked(value) self.checked=not not value end
+function methods:GetChecked()return self.checked==true end
 local font={GetRGB=function() return 1,1,1 end}
 NORMAL_FONT_COLOR,DISABLED_FONT_COLOR=font,font
 C_Texture={GetAtlasInfo=function(a)
@@ -515,8 +517,7 @@ local function button(part)
 end
 local function click(part) local b=button(part);assert(b.enabled~=false);b.scripts.OnClick(b) end
 addon.ShowVoiceWheelGUI();click('密语好友');click('下一页');click('上一页')
-local search
-for _,f in ipairs(frames) do if f.scripts.OnTextChanged then search=f end end
+local search=assert(_G[addonName..'FriendFilter'])
 search:SetText('长名字');search.scripts.OnTextChanged();click('角色   长名字');assert(W.Pins()[1]==friends[5])
 click('1    长名字');assert(#W.Pins()==0); click('返回常规设置'); addon.settingsWindow:Hide()
 assert(edit.text=='组队来人' and binds==1 and pingCount==0)
@@ -1398,4 +1399,106 @@ do
     assert(edit.kind=='WHISPER' and edit.tell=='青枫 归舟' and edit.updated==writes)
     assert(addon.Favorites.Save({}));addon.HideWheel()
     print('PASS: .38 successful built-in and custom actions return home, failed actions stay for retry, recipient and draft preserved')
+end
+
+-- .39: one explicit, persistent opt-in per favorite. Simulate UI input and
+-- record outgoing requests; these tests never contact a game or a player.
+do
+    local Q=addon.Favorites
+    local prevChat,prevBN,prevLookup,prevRoll,prevSecure=C_ChatInfo,C_BattleNet,BNet_GetBNetIDAccount,RandomRoll,IsSecureCmd
+    local messages,whispers,commands,rolls={},{},{},0
+    local locked,reject,fail=false,false,false
+    local function record(text,kind,language,target)
+        messages[#messages+1]={text=text,kind=kind,target=target,language=language}
+        if fail then error('refused') end
+        return not reject
+    end
+    C_ChatInfo={SendChatMessage=record,InChatMessagingLockdown=function()return locked end}
+    C_BattleNet={SendWhisper=function(id,text)whispers[#whispers+1]={id,text};return not reject end}
+    BNet_GetBNetIDAccount=function(n)if n=='Friend' then return 77 end end
+    RandomRoll=function()rolls=rolls+1 end
+    IsSecureCmd=function(cmd)return cmd=='/CAST' end
+    function edit:GetStickyType()return self.sticky end
+    function edit:GetChannelTarget()return self.target end
+    local function ui(slot,key)return assert(_G[addonName..'Favorite'..slot..key])end
+    local function input(slot,text)
+        local field=ui(slot,'Text');field:SetText(text);field.scripts.OnTextChanged(field,true)
+    end
+    local function check(slot)return ui(slot,'Direct')end
+    local function set(slot,enabled)assert(check(slot).enabled);check(slot):SetChecked(enabled)end
+    local function saved(slot)return Q.List()[slot]end
+    local function configured(value,send)
+        return {[8]={label='通知',text=value,direct=send}}
+    end
+    addon.db.favorites={ [8]={label='集合',text='来门口'},[2]={label='骰子',text='/roll'},[7]={label='招手',text='/wave'} }
+    assert(not saved(8).direct and not saved(7).direct and saved(2).action=='ROLL')
+    addon.ShowVoiceWheelGUI();click('常用项  3/3')
+    assert(not check(8):GetChecked() and not check(7):GetChecked())
+    assert(check(2):GetChecked() and not check(2).enabled)
+    input(2,'改为普通文字');assert(not check(2):GetChecked() and check(2).enabled)
+    for _,action in ipairs({'/random 20','/roll 1 10','/follow','/reload','/reloadui'}) do
+        input(2,action);assert(check(2):GetChecked() and not check(2).enabled)
+    end
+    input(2,'/roll');set(8,true);click('取消并返回');click('常用项  3/3');assert(not check(8):GetChecked())
+    set(8,true);click('保存常用项');assert(saved(8).direct and not saved(7).direct and not saved(2).direct)
+    click('返回常规设置');click('常用项  3/3');assert(check(8):GetChecked() and not check(7):GetChecked())
+    click('清除');assert(not check(8):GetChecked());click('取消并返回');click('常用项  3/3')
+    assert(check(8):GetChecked());set(7,true);click('保存并预览常用页')
+    choose(135);choose(45);choose(180);assert(#messages==0 and #commands==0 and rolls==0)
+    addon.settingsWindow:Hide();r3=false;edit.focused=true;edit.kind='PARTY';edit.languageID=7
+    edit.text='未发送的草稿';edit.cursor=3;poll();openFavorites();stick(135);stick(135)
+    assert(label('回中直接发送') and #messages==0);stick(0,0);stick(0,0);checkHome()
+    assert(#messages==1 and messages[1].text=='来门口' and messages[1].kind=='PARTY' and messages[1].language==7)
+    local function same()assert(edit.text=='未发送的草稿' and edit.cursor==3 and edit.focused)end
+    same();openFavorites();choose(45);checkHome();assert(rolls==1 and #messages==1);same()
+    print('PASS: .39 opt-in UI, old saved rows, automatic commands, edit/clear/cancel/reopen, preview, release once, separate draft')
+    edit.kind='WHISPER';edit.tell='青枫 归舟';openFavorites();choose(135);checkHome();same()
+    assert(#messages==2 and messages[2].target=='青枫 归舟' and messages[2].kind=='WHISPER')
+    edit.tell='';openFavorites();choose(135);checkPageDots(2);assert(#messages==2)
+    edit.kind='CHANNEL';edit.target=0;choose(135);checkPageDots(2);assert(#messages==2)
+    edit.target=8;choose(135);checkHome();assert(#messages==3 and messages[3].target==8);same()
+    edit.kind='BN_WHISPER';edit.tell='missing';openFavorites();choose(135);checkPageDots(2)
+    assert(#whispers==0 and #messages==3);edit.tell='Friend';choose(135);checkHome()
+    assert(#whispers==1 and whispers[1][1]==77 and whispers[1][2]=='来门口');same()
+    openFavorites();reject=true;choose(135);checkPageDots(2);assert(#whispers==2);same()
+    edit.kind='GUILD';choose(135);checkPageDots(2);assert(#messages==4);same();reject=false
+    fail=true;choose(135);stick(0,0);assert(#messages==5);same();checkPageDots(2);fail=false
+    locked=true;choose(135);locked=false;assert(#messages==5);checkPageDots(2)
+    addon.db.diagnosticNoCommands=true;choose(135);addon.db.diagnosticNoCommands=false
+    assert(#messages==5);local row=saved(8);combat=true;Q.Use(8,row,edit);combat=false;assert(#messages==5)
+    edit.focused=false;Q.Use(8,row,edit);edit.focused=true;assert(#messages==5)
+    assert(Q.Save(configured('来门口',false)));local previous=saved(8)
+    assert(Q.Save(configured('来门口',true)));Q.Use(8,previous,edit);assert(#messages==5)
+    assert(Q.Save(configured('来门口','true')));assert(not saved(8).direct)
+    assert(Q.Save(configured('来门口',false)));choose(135);checkHome();assert(#messages==5 and edit.text=='未发送的草稿来门口')
+    print('PASS: .39 channel/character and Battle.net delivery, no default recipient, rollback, disabled and stale flags, failure without retry')
+    edit.text='未发送的草稿';edit.cursor=3;edit.kind='WHISPER';edit.sticky='WHISPER';edit.tell='青枫 归舟';edit.target=8
+    local setter=edit.SetText
+    function edit:SetText(text)
+        if text=='/p 集合' then self.kind='PARTY';self.text='集合' else self.text=text end
+    end
+    function edit:SendText(history)
+        assert(history==false);commands[#commands+1]={self.text,self.kind}
+        self.text='';self.cursor=0;self.tell='';self.target=0;self.sticky='SAY';self.kind='SAY'
+        if fail then error('blocked') end
+    end
+    local function intact()
+        same();assert(edit.kind=='WHISPER' and edit.sticky=='WHISPER' and edit.tell=='青枫 归舟' and edit.target==8)
+    end
+    assert(Q.Save(configured('/wave',true)));openFavorites();choose(135);checkHome();intact()
+    assert(#commands==1 and commands[1][1]=='/wave' and #messages==5)
+    assert(Q.Save(configured('/p 集合',true)));openFavorites();choose(135);checkHome();intact()
+    assert(#commands==2 and commands[2][1]=='集合' and commands[2][2]=='PARTY')
+    assert(Q.Save(configured('/wave',true)));fail=true;openFavorites();choose(135);stick(0,0);fail=false
+    assert(#commands==3);checkPageDots(2);intact()
+    local oldAlias=SLASH_SCRIPT1;SLASH_SCRIPT1='/脚本'
+    for _,blocked in ipairs({'/cast example','/script example','/run example','/脚本 example'}) do
+        assert(Q.Save(configured(blocked,true)));choose(135);assert(#commands==3);intact();checkPageDots(2)
+    end
+    SLASH_SCRIPT1=oldAlias
+    assert(Q.Save(configured('/wave',false)));edit.text='';choose(135);checkHome()
+    assert(edit.text=='/wave' and #commands==3 and #messages==5)
+    edit.SetText=setter;edit.SendText=nil;addon.HideWheel();Q.Save({})
+    C_ChatInfo,C_BattleNet,BNet_GetBNetIDAccount,RandomRoll,IsSecureCmd=prevChat,prevBN,prevLookup,prevRoll,prevSecure
+    print('PASS: .39 checked slash requests routed once to native SendText, unchecked and protected paths, channel/draft and cursor recovery')
 end
