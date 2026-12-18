@@ -66,8 +66,17 @@ function addon.ApplyChannel(i, box)
     return true
 end
 
--- Only fixed, local command IDs are accepted. No text parsing or slash macros.
+-- A roll is requested from the game, never synthesized locally. Never retry a
+-- call after it throws: the client might have accepted the roll already.
+local function roll(low, high)
+    if type(RandomRoll) ~= 'function' then return '当前客户端无法掷骰子' end
+    if RandomRoll(low or 1, high or 100) == false then return 'Roll 点失败，请稍后再试' end
+end
+
+-- Only these direct game actions are permitted. Never execute arbitrary
+-- macros, scripts or slash handlers from a saved string.
 local actions = {
+    ROLL = roll,
     FOLLOW = function()
         if not (UnitExists and UnitExists('target') and UnitIsPlayer and UnitIsPlayer('target')) then
             return '请先选中要跟随的玩家'
@@ -80,11 +89,109 @@ local actions = {
         ReloadUI()
     end,
 }
-function addon.ExecuteCommand(id)
+function addon.ExecuteCommand(id, low, high)
     if addon.preview or addon.db.diagnosticNoCommands or addon.db.diagnosticVisualOnly then return false end
     if (InCombatLockdown and InCombatLockdown()) or not actions[id] then return false end
-    local ok, message = pcall(actions[id])
+    local ok, message = pcall(actions[id], low, high)
     if ok and not message then return true end
     addon.Notify(ok and message or '当前无法执行该命令')
     return false
+end
+
+-- Favorites are stored by physical sector. Deleting a row must not move the
+-- other entries. Only the title and raw content are persisted, never callbacks.
+local Q = { slots = { {8,'左上'}, {2,'右上'}, {7,'正左'} }, nameLimit=5, byteLimit=255 }
+addon.Favorites = Q
+local function plain(value)
+    if type(value) ~= 'string' or value:find('[%c|]') then return nil end
+    return value:match('^%s*(.-)%s*$')
+end
+local function letters(value)
+    local _, n = value:gsub('[^\128-\191]','')
+    return n
+end
+local fixed = {['/follow']='FOLLOW', ['/reload']='RELOAD', ['/reloadui']='RELOAD'}
+local function describe(value)
+    local title, content = plain(value.label), plain(value.text)
+    if not title or not content then return nil, '不能包含换行、控制符或竖线' end
+    if title=='' and content=='' then return nil end
+    if title=='' or content=='' then return nil, '请同时填写名称和内容，或清空这一行' end
+    if letters(title)>Q.nameLimit then return nil, '名称最多 5 个字' end
+    if #content>Q.byteLimit then return nil, '内容最多 255 字节' end
+    local entry = { label=title, text=content }
+    local key, args = content:lower():match('^(/%S+)%s*(.*)$')
+    if key=='/roll' or key=='/random' then
+        local lo, hi = 1, 100
+        if args:match('^%d+$') then hi = tonumber(args)
+        elseif args~='' then
+            local a, b = args:match('^(%d+)%s+(%d+)$')
+            lo, hi = tonumber(a), tonumber(b)
+        end
+        if not lo or not hi or lo<1 or lo>=hi or hi>1000000 then
+            return nil, '请使用 /roll、/roll 20 或 /roll 1 100 等有效范围'
+        end
+        entry.action, entry.low, entry.high = 'ROLL', lo, hi
+    elseif key and args=='' and fixed[key] then entry.action = fixed[key]
+    elseif content:sub(1,1)=='/' then entry.slash = true end
+    return entry
+end
+local function readSlot(slot)
+    local db = addon.db and addon.db.favorites
+    local row = type(db)=='table' and db[slot]
+    if type(row) == 'table' then return describe(row) end
+end
+function Q.List()
+    local items, count = {}, 0
+    for _, spec in ipairs(Q.slots) do
+        local entry = readSlot(spec[1])
+        if entry then items[spec[1]], count = entry, count+1 end
+    end
+    return items, count
+end
+function Q.Save(rows)
+    local clean = {}
+    for _, spec in ipairs(Q.slots) do
+        local slot = spec[1]
+        if rows[slot] then
+            local item, err = describe(rows[slot])
+            if err then return false, spec[2]..'：'..err end
+            if item then clean[slot] = { label=item.label, text=item.text } end
+        end
+    end
+    addon.db.favorites = clean
+    if addon.RefreshFavorites then addon.RefreshFavorites() end
+    return true
+end
+function Q.Hint(entry)
+    local tip = entry.action and '回中执行' or (entry.slash and '填入命令 · 手动确认' or '追加到草稿')
+    local text, count = entry.text, 0
+    for offset in text:gmatch('()[^\128-\191]') do
+        count = count + 1
+        if count>17 then text = text:sub(1,offset-1)..'…'; break end
+    end
+    return '|cffffd477'..tip..'|r\n'..text
+end
+local function insertDraft(box, item)
+    local before = box:GetText()
+    if (issecretvalue and issecretvalue(before)) or type(before)~='string' then return '当前无法读取草稿' end
+    if before~='' and (item.slash or before:match('^%s*/')) then return '请先处理当前草稿，再填入这条内容' end
+    local text = before .. item.text
+    local bytes = box.GetMaxBytes and box:GetMaxBytes() or 0
+    local maxLetters = box.GetMaxLetters and box:GetMaxLetters() or 0
+    if #text>math.min(bytes>0 and bytes or Q.byteLimit,Q.byteLimit) or (maxLetters>0 and letters(text)>maxLetters) then
+        return '追加后将超出聊天长度，已保留原草稿'
+    end
+    box:SetText(text)
+    -- The native editor may have consumed a channel prefix, e.g. /p.
+    if box.SetCursorPosition then box:SetCursorPosition(#box:GetText()) end
+end
+function Q.Use(slot, visible, box)
+    if addon.preview or addon.db.diagnosticVisualOnly or addon.db.diagnosticNoCommands
+        or (InCombatLockdown and InCombatLockdown()) or not box or not box:HasFocus()
+        or addon.GetActiveEditBox()~=box or addon.Browse.Active() or addon.Browse.MenuOpen() then return end
+    local item = readSlot(slot)
+    if not item or not visible or item.text~=visible.text or item.label~=visible.label then return end
+    if item.action then return addon.ExecuteCommand(item.action,item.low,item.high) end
+    local ok, errorText = pcall(insertDraft,box,item)
+    if not ok then addon.Notify('无法填入常用项') elseif errorText then addon.Notify(errorText) end
 end

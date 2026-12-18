@@ -546,16 +546,16 @@ w.scripts.OnEvent(w,'GROUP_ROSTER_UPDATE')
 assert(not dims[2].shown and dims[3].shown and not dims[4].shown)
 -- Down and release changes page, not a shoulder or stick button. Keep command positions.
 choose(-90); checkLights(nil);checkPageDots(2)
-checkArtwork({[1]='commands_follow',[4]='commands_reload',[5]='commands_previous_wheel',[6]='commands_reloadui'})
+checkArtwork({[1]='commands_follow',[3]='commands_roll',[4]='commands_reload',[5]='commands_previous_wheel',[6]='commands_reloadui'})
 for i,t in ipairs(lights) do assert(not t.shown and not dims[i].shown) end
 checkDial(8)
 addon.db.nativeLayout=false;addon.RefreshWheel();assert(near(face.alpha,.62))
 addon.db.nativeLayout=true;addon.RefreshWheel()
--- While armed, sweep the four commands and the empty slots without firing.
+-- While armed, sweep the five built-in entries and the empty slots without firing.
 for i=1,8 do
     local a=90-(i-1)*45
     for _,off in ipairs({-22,0,22}) do
-        stick(a+off);checkLights((i==1 or i==4 or i==5 or i==6) and i or nil)
+        stick(a+off);checkLights((i==1 or i==3 or i==4 or i==5 or i==6) and i or nil)
     end
 end
 choose(90);checkLights(1)
@@ -1316,4 +1316,53 @@ do
     assert(calls.follow==follows and calls.reload==loads and blockedWrites==0)
     GetCursorPosition=savedCursor
     print('PASS: .36 minimap toggle, drag, reset, settings synchronization, preview position/closure and command restrictions')
+end
+
+
+-- .37: game-driven /roll and user-configured entries. The original tests
+-- above also prove that the 8-sector geometry and command positions survived.
+do
+    local rolls, sent = {}, 0
+    local oldRoll, oldSend = RandomRoll, SendChatMessage
+    function RandomRoll(a,b) rolls[#rolls+1]={a,b} end
+    function SendChatMessage() sent=sent+1;error('a favorite sent chat') end
+    local Q=assert(addon.Favorites)
+    local function count() local _,n=Q.List();return n end
+    local function row(slot,label,content)
+        _G[addonName..'Favorite'..slot..'Name']:SetText(label)
+        _G[addonName..'Favorite'..slot..'Text']:SetText(content)
+    end
+    local function save()click('保存常用项')end
+    local function checkRoll(n,a,b) assert(#rolls==n and rolls[n][1]==a and rolls[n][2]==b)end
+    assert(count()==0)
+    addon.ShowVoiceWheelGUI();click('常用项  0/3');row(8,'集合','我在门口');row(2,'骰子','/roll 1 20');row(7,'表情','/wave');save()
+    assert(count()==3 and GamepadChatWheelDB.favorites[8].text=='我在门口')
+    row(7,'','只填内容');row(2,'改名','/roll');save();assert(Q.List()[2].label=='骰子')
+    row(7,'不通过','/roll 100 1');save();assert(Q.List()[7].text=='/wave')
+    row(7,'禁止','包含|cffff0000颜色');save();assert(Q.List()[7].text=='/wave')
+    assert(not Q.Save({[8]={label='一个超长名称',text='不应保存'}}))
+    assert(not Q.Save({[2]={label='长度',text=string.rep('你',86)}}))
+    click('取消并返回');click('常用项  3/3')
+    assert(_G[addonName..'Favorite2Text']:GetText()=='/roll 1 20')
+    click('保存并预览常用页');assert(addon.preview and label('常用页') and not label('常用命令'))
+    checkArtwork({'commands_follow','commands_favorite','commands_roll','commands_reload','commands_previous_wheel','commands_reloadui','commands_favorite','commands_favorite'})
+    local draft=edit.text;choose(0);choose(45);choose(135);assert(#rolls==0 and edit.text==draft)
+    addon.settingsWindow:Hide();edit.focused=true;r3=false;edit.text='草稿：';poll();choose(-90)
+    assert(label('常用页'));stick(0);checkLights(3);assert(label('1 – 100'));stick(0);assert(#rolls==0)
+    stick(0,0);stick(0,0);checkRoll(1,1,100);assert(edit.text=='草稿：')
+    choose(45);checkRoll(2,1,20);assert(edit.text=='草稿：')
+    choose(135);assert(edit.text=='草稿：我在门口' and edit.cursor==#edit.text)
+    choose(180);assert(edit.text=='草稿：我在门口' and calls.error:find('草稿'))
+    edit.text='';choose(180);assert(edit.text=='/wave' and sent==0)
+    choose(135);assert(edit.text=='/wave');edit.text=string.rep('a',250);choose(135);assert(#edit.text==250)
+    stick(135);assert(Q.Save({[8]={label='换掉',text='/roll 20'}}));stick(0,0);assert(#rolls==2)
+    choose(135);checkRoll(3,1,20);choose(45);checkLights(nil);assert(#rolls==3)
+    addon.db.diagnosticVisualOnly=true;choose(0);choose(135);addon.db.diagnosticVisualOnly=false;assert(#rolls==3)
+    RandomRoll=nil;choose(0);assert(calls.error:find('掷骰子'))
+    RandomRoll=function()rolls[#rolls+1]={1,100};error('refused')end;choose(0);assert(#rolls==4)
+    combat=true;assert(not addon.ExecuteCommand('ROLL'));combat=false;assert(#rolls==4)
+    addon.ShowVoiceWheelGUI();click('常用项  1/3');click('清除');save();assert(count()==0)
+    checkArtwork({[1]='commands_follow',[3]='commands_roll',[4]='commands_reload',[5]='commands_previous_wheel',[6]='commands_reloadui'})
+    assert(sent==0);addon.settingsWindow:Hide();addon.HideWheel();RandomRoll,SendChatMessage=oldRoll,oldSend
+    print('PASS: .37 favorites page, physical directions, roll ranges, no repeat/auto-send, safe draft handling, settings persistence and validation, live refresh, cancellation, preview, combat')
 end

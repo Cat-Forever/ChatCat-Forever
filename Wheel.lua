@@ -1,7 +1,7 @@
 -- ChatCat | Three wheel pages sharing one dial, edit centre and input session.
 local addonName, addon = ...
 local root, Browse = addon.art, addon.Browse
-local wheel, background, header, footer, footerBackground, editHub, whisperHint
+local wheel, background, header, footer, footerBackground, editHub, centerHint
 local slots, indicators, dialCount = {}, {}, nil
 local activeEditBox, selected, editChoice, editMode, currentPage, renderedPage
 local stickCentered, stickArmed = true, false
@@ -10,7 +10,7 @@ local r3WaitForRelease, r3Resolved, r3Index = true, false, nil
 local R3_HOLD, R3_POLL_INTERVAL = .4, .045
 local sin, cos, rad = math.sin, math.cos, math.rad
 local pageCount = {CHANNELS=9, WHISPERS=9, COMMANDS=8}
-local titles = {CHANNELS='聊天频道', COMMANDS='常用命令', WHISPERS='密语'}
+local titles = {CHANNELS='聊天频道', COMMANDS='常用页', WHISPERS='密语'}
 local paints = {{1,1,1},{.5,.77,1},{1,.64,.50},{.58,1,.75}}
 local function command(label, art, action)
     return {label=label, icon='commands_'..art, command=action}
@@ -18,7 +18,8 @@ end
 local pages = {
     CHANNELS = {[5]={label='下一页',icon='channels_next_wheel_icon'}},
     COMMANDS = {
-        [1]=command('跟随','follow','FOLLOW'), [4]=command('重载','reload','RELOAD'),
+        [1]=command('跟随','follow','FOLLOW'), [3]=command('Roll 点','roll','ROLL'),
+        [4]=command('重载','reload','RELOAD'),
         [5]=command('上一页','previous_wheel'), [6]=command('重载界面','reloadui','RELOAD'),
     },
     WHISPERS = {},
@@ -26,6 +27,14 @@ local pages = {
 for id, spec in ipairs(addon.channels) do
     local pos = id >= 5 and id+1 or id
     pages.CHANNELS[pos] = {chatIndex=id, label=spec.name, type=spec.type, icon='channels_'..spec.icon..'_icon'}
+end
+local function loadFavorites()
+    local items = addon.Favorites.List()
+    for _, spec in ipairs(addon.Favorites.slots) do
+        local slot = spec[1]
+        local entry = items[slot]
+        pages.COMMANDS[slot] = entry and {label=entry.label, icon='commands_favorite', favorite=entry} or nil
+    end
 end
 local function Degrees(page, index)
     return (5-index)*(360/pageCount[page])-90
@@ -74,9 +83,18 @@ local function BuildWhisperPage()
     needsContacts = false
     return latest
 end
-local function RefreshWhisperHint()
+local function RefreshCenterHint()
+    if currentPage=='COMMANDS' and not editMode then
+        local entry = pages.COMMANDS[selected]
+        local hint
+        if entry and entry.favorite then hint = addon.Favorites.Hint(entry.favorite)
+        elseif entry and entry.command=='ROLL' then hint = '|cffffd477Roll 点|r\n1 – 100' end
+        centerHint:SetShown(hint~=nil)
+        if hint then centerHint:SetText(hint) end
+        return
+    end
     local show = currentPage=='WHISPERS' and not editMode
-    whisperHint:SetShown(show)
+    centerHint:SetShown(show)
     if not show then return end
     local item = pages.WHISPERS[selected]
     if item and item.name then
@@ -85,11 +103,11 @@ local function RefreshWhisperHint()
             from = (item.pinned and '固定 · ' or '')..'最近第'..item.recentRank..'位'
         end
         if item.name:find('#',1,true) then from=from..' · 战网' end
-        whisperHint:SetText('|cffffd477'..from..'|r\n'..item.name)
+        centerHint:SetText('|cffffd477'..from..'|r\n'..item.name)
     elseif not pages.WHISPERS[1] then
-        whisperHint:SetText('暂无密语\n可在设置中固定好友\n向下返回')
+        centerHint:SetText('暂无密语\n可在设置中固定好友\n向下返回')
     else
-        whisperHint:SetText('选择联系人\n回中确认 · 向下返回')
+        centerHint:SetText('选择联系人\n回中确认 · 向下返回')
     end
 end
 
@@ -235,6 +253,7 @@ end
 local pageDot = 'gamepad-radialgamemenu-cursorbg-'
 local function repaintPage()
     local prefs = addon.db
+    if currentPage == 'COMMANDS' then loadFavorites() end
     UseDial(currentPage)
     header:SetText(titles[currentPage])
     background:SetAlpha(prefs.nativeLayout and 1 or prefs.opacity)
@@ -257,7 +276,7 @@ local function repaintPage()
 end
 local function RefreshVisuals()
     if currentPage ~= renderedPage then repaintPage() end
-    RefreshWhisperHint()
+    RefreshCenterHint()
     local idx = addon.db.nativeLayout and 1 or addon.db.theme
     for i,cell in ipairs(slots) do
         local enabled = not editMode and i == selected and pages[currentPage][i] ~= nil
@@ -286,6 +305,12 @@ local function SwitchPage(page)
         local recent = BuildWhisperPage()
         if recent and W.LatestReady() then setContact(recent) end
     end
+    RefreshVisuals()
+end
+function addon.RefreshFavorites()
+    if currentPage ~= 'COMMANDS' or not wheel:IsShown() then return end
+    -- Never execute a replacement item on an already-armed gesture.
+    stickArmed, selected, renderedPage = false, nil, nil
     RefreshVisuals()
 end
 function addon.RefreshWhisperPage()
@@ -663,7 +688,9 @@ local function commit()
     elseif entry and entry.type == 'WHISPER_PAGE' then
         SwitchPage('WHISPERS')
     elseif entry and canCommit() then
-        if entry.command then
+        if entry.favorite then
+            addon.Favorites.Use(selected,entry.favorite,activeEditBox)
+        elseif entry.command then
             addon.ExecuteCommand(entry.command)
         elseif entry.chatIndex then
             local ok, changed, why = pcall(addon.ApplyChannel,entry.chatIndex,activeEditBox)
@@ -778,6 +805,11 @@ function addon.ShowWheel(box, preview)
     wheel:Show()
     if not preview then addon.PollR3(R3_POLL_INTERVAL) end
 end
+function addon.PreviewFavorites()
+    if InCombatLockdown and InCombatLockdown() then return end
+    addon.ShowWheel(nil, true)
+    if addon.preview then SwitchPage('COMMANDS') end
+end
 function addon.RefreshWheel()
     if not wheel or not wheel:IsShown() then return end
     place()
@@ -846,8 +878,8 @@ function addon.InitializeWheel()
         dot:SetPoint('TOP',header,'BOTTOM',i==1 and -10 or 10,-24)
         indicators[i] = dot
     end
-    whisperHint = Text('GameFontHighlight',154,108)
-    whisperHint:SetPoint('CENTER',background,'CENTER',0,0)
+    centerHint = Text('GameFontHighlight',154,108)
+    centerHint:SetPoint('CENTER',background,'CENTER',0,0)
     footerBackground = banner('gamepad-radial-menu-bottomtext',-2)
     footerBackground:SetPoint('CENTER',wheel,'BOTTOM',0,-5)
     footer = Text('GameFontNormal',210,28)

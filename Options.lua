@@ -125,11 +125,91 @@ local function MakeWhisperSettings(parent, generalPane)
 end
 
 
+-- The three spare sectors share one parchment icon. Edits stay local until
+-- Save; closing this pane never discards an already saved binding.
+local function makeFavoriteSettings(root, general)
+    local Q = addon.Favorites
+    local pane = CreateFrame('Frame', addonName .. 'FavoritesPane',root)
+    pane:SetAllPoints(root)
+    pane:Hide()
+    local rows = {}
+    local status = Line(pane,'',26,-502,'GameFontHighlightSmall')
+    local function unfocus()
+        for _, row in pairs(rows) do row.label:ClearFocus(); row.text:ClearFocus() end
+    end
+    local function close()
+        pane:Hide()
+        general:Show()
+        refreshControls()
+    end
+    local function save(preview)
+        unfocus()
+        local values = {}
+        for slot, row in pairs(rows) do
+            values[slot] = {label=row.label:GetText(), text=row.text:GetText()}
+        end
+        local ok, err = Q.Save(values)
+        if not ok then status:SetText('|cffff9678'..err..'|r'); return end
+        refreshControls()
+        status:SetText('|cff9ed898常用项已保存。|r')
+        if preview then addon.PreviewFavorites() end
+    end
+    local function input(id,x,y,width,limit)
+        local f = at(CreateFrame('EditBox',addonName..'Favorite'..id,pane,'InputBoxTemplate'),pane,x,y)
+        f:SetSize(width,27)
+        f:SetAutoFocus(false)
+        f:SetMaxLetters(limit)
+        f:SetScript('OnEscapePressed',function(self) self:ClearFocus() end)
+        f:SetScript('OnEnterPressed',function(self) self:ClearFocus() end)
+        return f
+    end
+    Line(pane,'常用页  ·  自定义常用项',26,-161,'GameFontNormalLarge')
+    Button(pane,482,-155,132,'返回常规设置',close)
+    Line(pane,'正右固定为 Roll 点（1–100）。以下三个位置可独立设置，留空则隐藏。',26,-199,'GameFontHighlightSmall')
+    Line(pane,'方向',27,-238)
+    Line(pane,'名称（最多 5 字）',124,-238)
+    Line(pane,'常用语或 /命令',259,-238)
+    for i,spec in ipairs(Q.slots) do
+        local y, slot = -266-(i-1)*51, spec[1]
+        local icon = pane:CreateTexture(nil,'ARTWORK')
+        icon:SetTexture(addon.art..'commands_favorite.tga')
+        icon:SetSize(35,35)
+        at(icon,pane,23,y+4)
+        Line(pane,spec[2],65,y-7,'GameFontHighlight')
+        local row = { label=input(slot..'Name',128,y,104,Q.nameLimit),
+                      text=input(slot..'Text',260,y,270,Q.byteLimit) }
+        rows[slot] = row
+        Button(pane,548,y,64,'清除',function()
+            row.label:SetText('');row.text:SetText('');unfocus()
+            status:SetText('保存后，该位置将留空。')
+        end)
+    end
+    Line(pane,'常用语追加到草稿，不自动发送。除下列命令外，其他命令只填入空草稿，需手动确认。',26,-427,'GameFontHighlightSmall')
+    Line(pane,'回中直接执行：/roll（可指定范围）、/random、/follow、/reload、/reloadui。',26,-452,'GameFontHighlightSmall')
+    Line(pane,'内容最多 255 字节。示例：名称填「集合」，内容填「我到门口了，等你们。」',26,-477,'GameFontDisableSmall')
+    Button(pane,26,-537,176,'保存常用项',function() save(false) end)
+    Button(pane,220,-537,190,'保存并预览常用页',function() save(true) end)
+    Button(pane,428,-537,184,'取消并返回',close)
+    pane:SetScript('OnHide',unfocus)
+    return function()
+        local items = Q.List()
+        for slot, row in pairs(rows) do
+            local item = items[slot]
+            row.label:SetText(item and item.label or '')
+            row.text:SetText(item and item.text or '')
+            if row.text.SetCursorPosition then row.text:SetCursorPosition(0) end
+        end
+        status:SetText('')
+        general:Hide();pane:Show()
+    end,close
+end
+
 local function makeGeneral(root)
     local db, fields, syncing = addon.db, {}, false
     local page = CreateFrame('Frame', nil, root)
     page:SetAllPoints(root)
     local openPicker, closePicker = MakeWhisperSettings(root, page)
+    local openFavorites, closeFavorites = makeFavoriteSettings(root, page)
     local function readback(fn) fields[#fields+1] = fn end
     refreshControls = function()
         syncing = true
@@ -209,10 +289,13 @@ local function makeGeneral(root)
     Line(page,'常规设置',26,-163,'GameFontNormalLarge')
     toggle(26,-202,'在聊天框输入时自动打开轮盘','autoOpen')
     toggle(342,-157,'跟随原生主轮盘的位置、大小和配色','nativeLayout',false,addon.RefreshWheel)
-    local pins = Button(page,342,-193,255,'',openPicker)
+    local pins = Button(page,342,-193,124,'',openPicker)
+    local quick = Button(page,473,-193,124,'',openFavorites)
     readback(function()
         local book = addon.Whispers
-        pins:SetText(('密语好友  ·  已固定 %d / %d'):format(#book.Pins(),book.maxPins))
+        pins:SetText(('密语好友  %d/%d'):format(#book.Pins(),book.maxPins))
+        local _, count = addon.Favorites.List()
+        quick:SetText(('常用项  %d/%d'):format(count,#addon.Favorites.slots))
     end)
     range('scale','轮盘大小',26,-250,60,160,5,true)
     range('opacity','轮盘不透明度',26,-323,35,100,5,true)
@@ -237,7 +320,7 @@ local function makeGeneral(root)
     end)
     Button(page,342,-532,255,'将设置窗口移回中央',function() position(0,0) end)
     Line(page,'右摇杆回中确认，向下翻页。短按 R3 编辑，长按浏览。关闭同步后可拖动预览轮盘。',26,-575,'GameFontHighlightSmall')
-    return closePicker
+    return function() closePicker(); closeFavorites() end
 end
 
 local function launcher()
@@ -291,10 +374,10 @@ function addon.InitializeOptions()
     local finish = addon.Drag(title,function() return window:IsShown() end,
         function() return addon.db.guiX, addon.db.guiY end,position)
     Button(window,598,-12,29,'X',function() window:Hide() end)
-    local closePicker = makeGeneral(window)
+    local closePanes = makeGeneral(window)
     window:SetScript('OnHide',function()
         finish()
-        closePicker()
+        closePanes()
         if addon.preview then addon.HideWheel() end
     end)
     position()
