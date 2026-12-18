@@ -3,7 +3,7 @@
 ## IconTexture: Interface\AddOns\ChatCat\Textures\chatcat_icon.tga
 ## Notes: 魔兽世界：无限手柄聊天轮盘。切换频道、密语和聊天标签，浏览发言，编辑语音草稿。
 ## Author: StudentWan
-## Version: 1.0.0-zhCN.37
+## Version: 1.0.0-zhCN.38
 ## SavedVariables: GamepadChatWheelDB
 
 Core.lua

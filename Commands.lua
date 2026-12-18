@@ -82,7 +82,7 @@ local actions = {
             return '请先选中要跟随的玩家'
         end
         if not FollowUnit then return '此客户端无法跟随目标' end
-        FollowUnit('target')
+        if FollowUnit('target') == false then return '无法跟随当前目标' end
     end,
     RELOAD = function()
         if not ReloadUI then return '当前不能重载界面' end
@@ -193,5 +193,7 @@ function Q.Use(slot, visible, box)
     if not item or not visible or item.text~=visible.text or item.label~=visible.label then return end
     if item.action then return addon.ExecuteCommand(item.action,item.low,item.high) end
     local ok, errorText = pcall(insertDraft,box,item)
-    if not ok then addon.Notify('无法填入常用项') elseif errorText then addon.Notify(errorText) end
+    if ok and not errorText then return true end
+    addon.Notify(ok and errorText or '无法填入常用项')
+    return false
 end

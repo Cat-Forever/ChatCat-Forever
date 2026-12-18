@@ -688,10 +688,15 @@ local function commit()
     elseif entry and entry.type == 'WHISPER_PAGE' then
         SwitchPage('WHISPERS')
     elseif entry and canCommit() then
-        if entry.favorite then
-            addon.Favorites.Use(selected,entry.favorite,activeEditBox)
-        elseif entry.command then
-            addon.ExecuteCommand(entry.command)
+        if currentPage == 'COMMANDS' then
+            local applied
+            if entry.favorite then
+                applied = addon.Favorites.Use(selected,entry.favorite,activeEditBox)
+            elseif entry.command then
+                applied = addon.ExecuteCommand(entry.command)
+            end
+            -- Only change the visible page. Keep the native box, draft and recipient.
+            if applied and wheel:IsShown() then SwitchPage('CHANNELS') end
         elseif entry.chatIndex then
             local ok, changed, why = pcall(addon.ApplyChannel,entry.chatIndex,activeEditBox)
             if not (ok and changed) then addon.Notify((ok and why) or ('无法切换到'..entry.label)) end

@@ -558,10 +558,19 @@ for i=1,8 do
         stick(a+off);checkLights((i==1 or i==3 or i==4 or i==5 or i==6) and i or nil)
     end
 end
-choose(90);checkLights(1)
-choose(-45); choose(-135); stick(0,0)
+-- A successful action returns to the channel wheel, not the previous chat target.
+local function checkHome()
+    assert(w:IsShown() and edit.focused and label('聊天频道') and not label('常用页'))
+    checkPageDots(1);checkLights(nil);checkArtwork(channelIcons)
+end
+local function openFavorites()
+    checkHome();choose(-90);checkPageDots(2);assert(label('常用页'))
+end
+choose(90);checkHome()
+openFavorites();choose(-45);checkHome()
+openFavorites();choose(-135);stick(0,0);checkHome()
 assert(calls.follow==1 and calls.reload==2 and edit.text=='组队来人')
-choose(-90); checkDial(9);checkLights(nil);checkArtwork(channelIcons); choose(70); assert(edit.kind=='SAY')
+checkDial(9); choose(70); assert(edit.kind=='SAY')
 local hub,footerArt
 for _,f in ipairs(frames) do if f.deleteGlow then hub=f end end
 for _,t in ipairs(w.textures) do
@@ -1346,23 +1355,47 @@ do
     assert(_G[addonName..'Favorite2Text']:GetText()=='/roll 1 20')
     click('保存并预览常用页');assert(addon.preview and label('常用页') and not label('常用命令'))
     checkArtwork({'commands_follow','commands_favorite','commands_roll','commands_reload','commands_previous_wheel','commands_reloadui','commands_favorite','commands_favorite'})
-    local draft=edit.text;choose(0);choose(45);choose(135);assert(#rolls==0 and edit.text==draft)
-    addon.settingsWindow:Hide();edit.focused=true;r3=false;edit.text='草稿：';poll();choose(-90)
+    local draft=edit.text;choose(0);choose(45);choose(135);assert(#rolls==0 and edit.text==draft);checkPageDots(2)
+    addon.settingsWindow:Hide();edit.focused=true;r3=false;edit.text='草稿：';poll();openFavorites()
     assert(label('常用页'));stick(0);checkLights(3);assert(label('1 – 100'));stick(0);assert(#rolls==0)
-    stick(0,0);stick(0,0);checkRoll(1,1,100);assert(edit.text=='草稿：')
-    choose(45);checkRoll(2,1,20);assert(edit.text=='草稿：')
-    choose(135);assert(edit.text=='草稿：我在门口' and edit.cursor==#edit.text)
-    choose(180);assert(edit.text=='草稿：我在门口' and calls.error:find('草稿'))
-    edit.text='';choose(180);assert(edit.text=='/wave' and sent==0)
-    choose(135);assert(edit.text=='/wave');edit.text=string.rep('a',250);choose(135);assert(#edit.text==250)
+    local kind, recipient, writes = edit.kind, edit.tell, edit.updated
+    stick(0,0);stick(0,0);checkRoll(1,1,100);assert(edit.text=='草稿：');checkHome()
+    assert(not label('1 – 100') and edit.kind==kind and edit.tell==recipient and edit.updated==writes)
+    openFavorites();choose(45);checkRoll(2,1,20);assert(edit.text=='草稿：');checkHome()
+    openFavorites();choose(135);assert(edit.text=='草稿：我在门口' and edit.cursor==#edit.text);checkHome()
+    openFavorites();choose(180);assert(edit.text=='草稿：我在门口' and calls.error:find('草稿'));checkPageDots(2)
+    edit.text='';choose(180);assert(edit.text=='/wave' and sent==0);checkHome()
+    openFavorites();choose(135);assert(edit.text=='/wave');checkPageDots(2)
+    edit.text=string.rep('a',250);choose(135);assert(#edit.text==250);checkPageDots(2)
     stick(135);assert(Q.Save({[8]={label='换掉',text='/roll 20'}}));stick(0,0);assert(#rolls==2)
-    choose(135);checkRoll(3,1,20);choose(45);checkLights(nil);assert(#rolls==3)
+    choose(135);checkRoll(3,1,20);checkHome();openFavorites();choose(45);checkLights(nil);assert(#rolls==3);checkPageDots(2)
     addon.db.diagnosticVisualOnly=true;choose(0);choose(135);addon.db.diagnosticVisualOnly=false;assert(#rolls==3)
-    RandomRoll=nil;choose(0);assert(calls.error:find('掷骰子'))
+    RandomRoll=nil;choose(0);assert(calls.error:find('掷骰子'));checkPageDots(2)
     RandomRoll=function()rolls[#rolls+1]={1,100};error('refused')end;choose(0);assert(#rolls==4)
-    combat=true;assert(not addon.ExecuteCommand('ROLL'));combat=false;assert(#rolls==4)
+    combat=true;assert(not addon.ExecuteCommand('ROLL'));combat=false;assert(#rolls==4);checkPageDots(2)
     addon.ShowVoiceWheelGUI();click('常用项  1/3');click('清除');save();assert(count()==0)
     checkArtwork({[1]='commands_follow',[3]='commands_roll',[4]='commands_reload',[5]='commands_previous_wheel',[6]='commands_reloadui'})
     assert(sent==0);addon.settingsWindow:Hide();addon.HideWheel();RandomRoll,SendChatMessage=oldRoll,oldSend
     print('PASS: .37 favorites page, physical directions, roll ranges, no repeat/auto-send, safe draft handling, settings persistence and validation, live refresh, cancellation, preview, combat')
+end
+
+-- .38: a failed follow or failed draft edit leaves the current slot available for retry.
+do
+    local follow, exists, setter = FollowUnit, UnitExists, edit.SetText
+    local hits, writes, draft = calls.follow, edit.updated, '原草稿'
+    edit.focused=true;edit.kind='WHISPER';edit.tell='青枫 归舟';edit.text=draft
+    r3=false;poll();openFavorites()
+    UnitExists=function()return false end
+    choose(90);checkPageDots(2);assert(calls.follow==hits and calls.error:find('跟随'))
+    UnitExists=exists;FollowUnit=function()return false end
+    choose(90);checkPageDots(2);assert(calls.follow==hits)
+    FollowUnit=follow;choose(90);checkHome();stick(0,0);assert(calls.follow==hits+1)
+    assert(addon.Favorites.Save({[2]={label='跟上',text='/follow'},[7]={label='集合',text='到啦'}}))
+    openFavorites();choose(45);checkHome();assert(calls.follow==hits+2)
+    openFavorites();edit.SetText=function()error('not editable')end
+    choose(180);checkPageDots(2);assert(edit.text==draft and calls.error:find('无法填入'))
+    edit.SetText=setter;choose(180);checkHome();assert(edit.text==draft..'到啦')
+    assert(edit.kind=='WHISPER' and edit.tell=='青枫 归舟' and edit.updated==writes)
+    assert(addon.Favorites.Save({}));addon.HideWheel()
+    print('PASS: .38 successful built-in and custom actions return home, failed actions stay for retry, recipient and draft preserved')
 end
