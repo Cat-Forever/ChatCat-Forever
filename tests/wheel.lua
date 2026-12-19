@@ -1502,3 +1502,312 @@ do
     C_ChatInfo,C_BattleNet,BNet_GetBNetIDAccount,RandomRoll,IsSecureCmd=prevChat,prevBN,prevLookup,prevRoll,prevSecure
     print('PASS: .39 checked slash requests routed once to native SendText, unchecked and protected paths, channel/draft and cursor recovery')
 end
+-- Browse custom tabs & stay in browse mode across LB/RB tab switches.
+do
+    local B=addon.Browse
+    local oldDock,oldEdit,oldChat,oldPad=GENERAL_CHAT_DOCK,ACTIVE_CHAT_EDIT_BOX,ChatFrameUtil,C_GamePad
+    local oldSet,oldClear,oldSecure=SetOverrideBindingClick,ClearOverrideBindings,methods.ClearBindings
+    local oldNav,oldHook,oldSecret=SmartNavigation,hooksecurefunc,issecretvalue
+    local owner=_G[addonName..'TabBindings']
+    assert(owner and owner['_onstate-combat'])
+    local driver=assert(loadstring('return function(self,newstate) '..owner['_onstate-combat']..' end'))()
+    local left,right,other,menu,shared,zero=false,false,false,false,false,false
+    local bindings,direct={},0
+    local lb,rb='PADLSHOULDER','PADRSHOULDER'
+    local function forbidden()direct=direct+1;error('add-on must not initiate native tab clicks or focus')end
+    local nav={}
+    function nav:GetPanelInfo(frame,existingOnly)assert(existingOnly);return frame.navInfo end
+    function nav:SetScrollFrameForFrame(frame,target)
+        assert(not combat and (not target or target==frame))
+        frame.navInfo.currentScrollFrame=target
+    end
+    SmartNavigation=nav
+    function hooksecurefunc(frame,method,callback)
+        assert(method=='AddMessage')
+        frame.afterAdd=callback
+    end
+    local secretTag={}
+    function issecretvalue(v)return v==secretTag end
+    local function makeChat(id,opts)
+        opts=opts or {}
+        local f=widget();f.id=id;f.entries={};f.offset=0;f.visibleLines={};f.historyBuffer={}
+        f.width=390;f.scale=1.2;f.allowed=true;f.navInfo={currentScrollFrame=f}
+        f.GetID=function()return id end
+        f.HasGamepadFocus=function(self)return self.editBox:HasFocus()end
+        f.IsGamepadMenuOpen=function()return menu end
+        f.IsScrollAllowed=function(self)return self.allowed end
+        f.SetScrollAllowed=function(self,allowed)assert(not combat);self.allowed=allowed end
+        f.GetScrollOffset=function(self)return self.offset end
+        f.GetNumMessages=function(self)return #self.entries end
+        f.SetScrollOffset=function(self,offset)
+            assert(not combat and offset>=0 and offset<math.max(1,#self.entries))
+            self.offset=offset;self.isDisplayDirty=true
+        end
+        f.ScrollToBottom=function(self)self:SetScrollOffset(0) end
+        f.ResetAllFadeTimes=function(self)self.isDisplayDirty=true end
+        f.GetFont=function()return 'Fonts\\ARHei.ttf',18,'' end
+        function f.historyBuffer:GetEntryAtIndex(rank)return f.entries[rank] end
+        function f:GetMessageInfo(i)
+            local entry=self.entries[#self.entries-i+1];assert(entry)
+            return entry.body,1,1,1,5,222,333,entry.event,entry.args
+        end
+        function f:AddMessage(sender,lineId,event,guid,account,rows)
+            local e={body='msg',event=event or 'CHAT_MSG_CHANNEL',
+                     args={[2]=sender,[11]=lineId,[12]=guid,[13]=account},height=(rows or 1)*20}
+            table.insert(self.entries,1,e)
+            if self.offset>0 then self:SetScrollOffset(self.offset+1) end
+            self.isDisplayDirty=true
+        end
+        function f:push(...)
+            self:AddMessage(...)
+            if self.afterAdd then self.afterAdd(self,...) end
+        end
+        if not opts.noFrameRect then
+            function f:GetTop()return opts.top or 160 end
+            function f:GetBottom()return opts.bottom or 100 end
+            function f:GetLeft()return opts.left or 45 end
+        else
+            f.width=nil
+            function f:GetTop()return nil end
+            function f:GetBottom()return nil end
+            function f:GetLeft()return nil end
+            function f:GetWidth()return nil end
+        end
+        function f:render()
+            local y=opts.bottom or 100
+            if opts.noVisibleLines then
+                self.visibleLines={}
+                self.isDisplayDirty=false
+                return
+            end
+            for i=1,5 do
+                local row=self.visibleLines[i] or widget();self.visibleLines[i]=row
+                row.messageInfo=self.entries[i+self.offset];row.scale=self.scale
+                row.b=y;row.t=y+(row.messageInfo and row.messageInfo.height or 20);y=row.t
+                function row:GetTop()
+                    if opts.secretRow and opts.secretRow(self,i) then return secretTag end
+                    return self.t
+                end
+                function row:GetBottom()
+                    if opts.secretRow and opts.secretRow(self,i) then return secretTag end
+                    return self.b
+                end
+                function row:GetNumLines()
+                    if opts.secretRow and opts.secretRow(self,i) then return secretTag end
+                    return (self.t-self.b)/20
+                end
+                function row:GetLineHeight()return 20 end
+            end
+            self.isDisplayDirty=false
+        end
+        return f
+    end
+    local dock={DOCKED_CHAT_FRAMES={}}
+    dock.SelectNextWindow,dock.SelectPrevWindow=forbidden,forbidden
+    -- Tab 1: primary ChatFrame1 (hidden when another docked tab is selected).
+    -- Tab 2: user-created ChatFrame4 whose own GetTop/GetLeft return nil while anchored to hidden primary.
+    -- Tab 3: user-created ChatFrame5 with empty visibleLines (regions in FontStringContainer).
+    -- Tab 4: user-created ChatFrame6 with secret-anchored rows (falls back to leading edge & clears secret below).
+    -- Tab 5: empty user-created ChatFrame7 (0 messages).
+    local t1=makeChat(1)
+    local t4=makeChat(4,{noFrameRect=true})
+    local t5=makeChat(5,{noVisibleLines=true})
+    local secretFirst=true
+    local t6=makeChat(6,{secretRow=function(row,i)return secretFirst and row.messageInfo==t6.entries[1] or (secretFirst and t6.offset==0 and i>=1) end})
+    local t7=makeChat(7)
+    local tabs={t1,t4,t5,t6,t7}
+    dock.primary=t1
+    local function tabName(i)return 'ChatFrame'..tabs[i]:GetID()..'Tab' end
+    for i,t in ipairs(tabs) do
+        t.dock=dock;t.isDocked=true
+        t.editBox=setmetatable({chatFrame=t,focused=false,text='草稿'..i,kind='WHISPER',tell='对象'..i},{__index=edit})
+        local tab=widget(tabName(i));tab.GetID=t.GetID;tab.Click=forbidden
+        function tab:IsEnabled()return not self.disabled end
+        dock.DOCKED_CHAT_FRAMES[i]=t
+    end
+    -- Give ChatFrame5 a FontStringContainer carrying its rendered FontStrings for container fallback.
+    t5.FontStringContainer=widget()
+    local t5Regions={}
+    function t5.FontStringContainer:GetRegions()return unpack(t5Regions)end
+    t5.FontStringContainer.GetTop=function()return 160 end
+    t5.FontStringContainer.GetBottom=function()return 100 end
+    t5.FontStringContainer.GetLeft=function()return 45 end
+    t5.FontStringContainer.GetWidth=function()return 390 end
+    t5.FontStringContainer.scale=1.2
+    local oldT5Render=t5.render
+    function t5:render()
+        oldT5Render(self)
+        local y=100
+        for i=1,3 do
+            local r=t5Regions[i] or widget();t5Regions[i]=r
+            r.messageInfo=self.entries[i+self.offset];r.scale=1.2
+            r.b=y;r.t=y+20;y=r.t
+            r.GetTop=function(self)return self.t end
+            r.GetBottom=function(self)return self.b end
+            r.GetNumLines=function()return 1 end
+        end
+    end
+    t1:push('综合甲',101);t1:push('综合乙',102);t1:render()
+    t4:push('自建甲',201);t4:push('自建乙',202);t4:push('自建丙',203);t4:render()
+    t5:push('容器甲',301);t5:push('容器乙',302);t5:render()
+    t6:push('受限旧',401);t6:push('受限新',402);t6:render()
+    t7:render()
+
+    local markFrame,barFrame
+    for _,f in ipairs(frames) do
+        if not markFrame and f.textures[1] and f.textures[1].atlas=='gamepad-largecursor-white' then markFrame=f end
+        if not barFrame and f.textures[1] and f.textures[1].texture and f.textures[1].texture:find('browse_hud.tga',1,true) and f.labels then barFrame=f end
+    end
+    assert(markFrame and barFrame)
+
+    local function selectTab(n,dirty)
+        dock.selected=tabs[n]
+        for i,t in ipairs(tabs) do
+            t.shown=(i==n)
+            t.editBox.focused=(i==(shared and 1 or n))
+            if i==n and dirty then t.isDisplayDirty=true end
+        end
+        ACTIVE_CHAT_EDIT_BOX=tabs[1].editBox -- stale during handoff
+    end
+    function SetOverrideBindingClick(f,priority,key,target,button)
+        if f~=owner then return oldSet(f,priority,key,target,button)end
+        if combat then blockedWrites=blockedWrites+1;error('lockdown')end
+        assert(priority and (key==lb or key==rb) and not bindings[key])
+        assert(_G[target] and button=='LeftButton' and target:match('^ChatFrame%d+Tab$'))
+        bindings[key]=target
+    end
+    function ClearOverrideBindings(f)
+        if f~=owner then return oldClear(f)end
+        if combat then blockedWrites=blockedWrites+1;error('lockdown')end
+        bindings={}
+    end
+    function methods:ClearBindings()
+        if self~=owner then return oldSecure(self) end
+        assert(combat);bindings={}
+    end
+    GENERAL_CHAT_DOCK=dock;ChatFrameUtil=nil
+    C_GamePad={ButtonBindingToIndex=function(k)return ({PADRSTICK=0,PADLSHOULDER=1,PADRSHOULDER=2})[k]end,
+        GetDeviceMappedState=function()return {buttons=zero and {[0]=r3,left,right,other} or {r3,left,right,other}}end}
+    local function frame(dt)frames[1].scripts.OnUpdate(frames[1],dt or .016)end
+    local function renderFrame(dt)dock.selected:render();frame(dt)end
+    local function expectTabs(a,b)
+        assert(bindings[lb]==(a and tabName(a)) and bindings[rb]==(b and tabName(b)))
+        assert(w.shown and binding==guard and direct==0)
+    end
+    local function enterBrowse()
+        r3=true;frame(.05);frame(.22);frame(.22);assert(B.Active() and w.alpha==0 and padLive())
+        r3=false;frame(.05);assert(B.Active() and not hub.shown and padLive())
+    end
+    local function tap(key,dirty)
+        local old=dock.selected;left=key==lb;right=key==rb;frame()
+        assert(dock.selected==old and direct==0)
+        left=false;right=false
+        for i=1,#tabs do if tabName(i)==bindings[key] then selectTab(i,dirty);break end end
+        frame()
+    end
+
+    -- 1) Enter browse mode on ChatFrame1, then RB through custom tabs: stay in browse mode & show arrow on every custom tab!
+    r3=false;selectTab(1);poll();expectTabs(nil,2)
+    enterBrowse();assert(markFrame.shown and barFrame.labels[1].text=='综合乙-甲服')
+    assert(not t1.allowed and not t1.navInfo.currentScrollFrame)
+
+    -- RB -> ChatFrame4 (custom tab whose own rect returns nil when primary ChatFrame1 is hidden; inherits dock.primary rect!)
+    -- Also simulate Blizzard ResetAllFadeTimes setting isDisplayDirty=true during tab switch.
+    tap(rb,true)
+    assert(B.Active() and w.shown and w.alpha==0 and padLive(),'LB/RB in browse mode must stay in browse mode')
+    assert(t1.allowed and t1.navInfo.currentScrollFrame==t1,'old tab scroll lock must be restored')
+    assert(not t4.allowed and not t4.navInfo.currentScrollFrame,'new tab must lock scroll')
+    expectTabs(1,3)
+    assert(barFrame.labels[1].text=='自建丙-甲服')
+    -- Next frame after OnPostUpdate clears isDisplayDirty: arrow appears immediately via PinViewport (16ms frame, no 45ms wait)!
+    renderFrame(.016)
+    assert(markFrame.shown and near(markFrame.point[4],65) and near(markFrame.point[5],165))
+    -- Right-stick browse on custom tab ChatFrame4 moves arrow to each message.
+    choose(90);renderFrame(.016);assert(barFrame.labels[1].text=='自建乙-甲服' and markFrame.shown and near(markFrame.point[5],195))
+    choose(90);renderFrame(.016);assert(barFrame.labels[1].text=='自建甲-甲服' and markFrame.shown and near(markFrame.point[5],225))
+    -- R3 latest still works immediately on custom tab after LB/RB switch.
+    pressR3();renderFrame(.05);assert(barFrame.labels[1].text=='自建丙-甲服' and t4.offset==0 and markFrame.shown and B.Active())
+    -- D-pad Left (Whisper) works on user-created tab after LB/RB switch (proving marker + markedKey are live) and returns to wheel on t4.
+    local oldTell=t4.editBox.tell
+    padGuard.scripts.OnClick(padGuard,'LeftButton',true);padGuard.scripts.OnClick(padGuard,'LeftButton',false)
+    assert(not B.Active() and w.alpha==1 and t4.editBox.kind=='WHISPER' and t4.editBox.tell=='自建丙')
+    t4.editBox.tell=oldTell
+    -- Re-enter browse on custom tab ChatFrame4 directly: arrow shows immediately.
+    enterBrowse();assert(B.Active() and markFrame.shown and barFrame.labels[1].text=='自建丙-甲服' and near(markFrame.point[5],165))
+
+    -- RB -> ChatFrame5 (custom tab with empty visibleLines; finds FontString in FontStringContainer!)
+    tap(rb)
+    assert(B.Active() and w.alpha==0 and padLive());expectTabs(2,4)
+    assert(t4.allowed and t4.navInfo.currentScrollFrame==t4 and not t5.allowed)
+    assert(markFrame.shown and barFrame.labels[1].text=='容器乙-甲服' and near(markFrame.point[5],165))
+    choose(90);renderFrame(.05);assert(markFrame.shown and barFrame.labels[1].text=='容器甲-甲服' and near(markFrame.point[5],195))
+
+    -- Test custom tab with NEITHER visibleLines NOR FontStringContainer regions (leading-edge arrow fallback).
+    local savedContainer=t5.FontStringContainer
+    t5.FontStringContainer=nil
+    choose(-90);renderFrame(.05);assert(markFrame.shown and barFrame.labels[1].text=='容器乙-甲服' and t5.offset==0)
+    choose(90);renderFrame(.05);assert(markFrame.shown and barFrame.labels[1].text=='容器甲-甲服' and t5.offset==1)
+    t5.FontStringContainer=savedContainer
+
+    -- RB -> ChatFrame6 (custom tab with secret-anchored rows: leading-edge arrow on rank 1, scrolling rank 2 clears secret below!)
+    tap(rb)
+    assert(B.Active() and w.alpha==0 and padLive());expectTabs(3,5)
+    assert(barFrame.labels[1].text=='受限新-甲服' and markFrame.shown)
+    choose(90);renderFrame(.05);renderFrame(.05)
+    assert(barFrame.labels[1].text=='受限旧-甲服' and t6.offset==1 and markFrame.shown and near(markFrame.point[5],165))
+
+    -- RB -> ChatFrame7 (empty custom tab: stays in browse mode showing 暂无消息, no arrow, LB/RB still works to leave it!)
+    tap(rb)
+    assert(B.Active() and w.alpha==0 and padLive());expectTabs(4,nil)
+    assert(barFrame.labels[1].text=='暂无消息' and not markFrame.shown)
+    -- Boundary RB at rightmost tab stays in browse mode.
+    tap(rb);assert(B.Active() and w.alpha==0 and dock.selected==t7);expectTabs(4,nil)
+
+    -- LB back to ChatFrame6 -> ChatFrame5 -> ChatFrame4 -> ChatFrame1: stays in browse mode the whole way!
+    tap(lb);assert(B.Active() and w.alpha==0 and dock.selected==t6);expectTabs(3,5)
+    tap(lb);assert(B.Active() and w.alpha==0 and dock.selected==t5);expectTabs(2,4)
+    tap(lb);assert(B.Active() and w.alpha==0 and dock.selected==t4);expectTabs(1,3)
+    tap(lb);assert(B.Active() and w.alpha==0 and dock.selected==t1);expectTabs(nil,2)
+    assert(markFrame.shown and barFrame.labels[1].text=='综合乙-甲服')
+
+    -- Held RB during tab switch in browse mode: stays in browse mode, does NOT bind next tab until RB released!
+    right=true;selectTab(2);frame()
+    assert(B.Active() and w.alpha==0 and padLive() and dock.selected==t4)
+    expectTabs(nil,nil)
+    right=false;frame();expectTabs(1,3)
+
+    -- Stick event arriving before PollR3 on a tab-switch frame must hand off cleanly instead of exiting browse mode!
+    selectTab(1);stick(90);assert(B.Active() and w.alpha==0 and padLive() and B.Frame()==t1)
+    stick(0,0);frame();expectTabs(nil,2)
+
+    -- Shared editBox (classic chatStyle) LB/RB switching in browse mode!
+    shared=true;zero=true;selectTab(1);frame();expectTabs(nil,2)
+    tap(rb);assert(B.Active() and w.alpha==0 and padLive() and B.Frame()==t4);expectTabs(1,3)
+    assert(markFrame.shown and barFrame.labels[1].text=='自建丙-甲服')
+    tap(lb);assert(B.Active() and w.alpha==0 and padLive() and B.Frame()==t1);expectTabs(nil,2)
+    shared=false;zero=false
+
+    -- Undocked user-created custom tab (not in GENERAL_CHAT_DOCK, own coordinates): shows arrow & browses properly!
+    local undocked=makeChat(8,{left=600,top=400,bottom=260})
+    undocked.editBox=setmetatable({chatFrame=undocked,focused=true,text='浮窗草稿',kind='SAY',tell=''},{__index=edit})
+    undocked:push('浮窗甲',501);undocked:push('浮窗乙',502);undocked:render()
+    t1.editBox.focused=false;frame();assert(not w.shown and not B.Active() and not next(padBinds) and not next(bindings))
+    ACTIVE_CHAT_EDIT_BOX=undocked.editBox;poll();assert(w.shown and not next(bindings))
+    enterBrowse();assert(B.Active() and markFrame.shown and barFrame.labels[1].text=='浮窗乙-甲服')
+    assert(near(markFrame.point[4],897.5) and near(markFrame.point[5],405))
+    choose(90);undocked:render();frame(.05);assert(markFrame.shown and barFrame.labels[1].text=='浮窗甲-甲服')
+    undocked.editBox.focused=false;frame();assert(not w.shown and not B.Active() and undocked.allowed and undocked.navInfo.currentScrollFrame==undocked)
+
+    -- Real focus loss and combat while browsing docked tabs still clean up completely.
+    selectTab(2);poll();enterBrowse();expectTabs(1,3)
+    combat=true;w.scripts.OnEvent(w,'PLAYER_REGEN_DISABLED');driver(owner,'combat');combatState(guard,'combat');padState(padGuard,'combat')
+    assert(not w.shown and not B.Active() and not next(bindings) and not next(padBinds) and not binding and blockedWrites==0)
+    combat=false;driver(owner,'idle');combatState(guard,'idle');w.scripts.OnEvent(w,'PLAYER_REGEN_ENABLED')
+    assert(t4.allowed and t4.navInfo.currentScrollFrame==t4)
+    for i,t in ipairs(tabs)do assert(t.editBox.text=='草稿'..i and t.editBox.tell=='对象'..i);_G[tabName(i)]=nil end
+    assert(direct==0 and blockedWrites==0)
+    GENERAL_CHAT_DOCK,ACTIVE_CHAT_EDIT_BOX,ChatFrameUtil,C_GamePad=oldDock,oldEdit,oldChat,oldPad
+    SetOverrideBindingClick,ClearOverrideBindings,methods.ClearBindings=oldSet,oldClear,oldSecure
+    SmartNavigation,hooksecurefunc,issecretvalue=oldNav,oldHook,oldSecret
+    print('PASS: custom tabs (docked primary-rect fallback, FontStringContainer, no visibleLines, secret rows, undocked) show browse arrow; LB/RB tab switching stays in browse mode')
+end

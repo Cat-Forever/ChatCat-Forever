@@ -545,24 +545,92 @@ end
 
 -- Snapshot screen coordinates only. Do not reparent native font strings or
 -- anchor our frames to pooled chat rows. One row can contain wrapped text.
-local function bounds(obj, inheritedScale)
-    local top, bottom = query(obj.GetTop, obj), query(obj.GetBottom, obj)
-    if not top or not bottom or top <= bottom then return end
+local function getField(t, k)
+    return t[k]
+end
+local function field(obj, k)
+    if type(obj) ~= "table" then return nil end
+    local ok, value = pcall(getField, obj, k)
+    if ok then return public(value) end
+end
+local function scaleFor(obj, inheritedScale)
     local objectScale = query(obj.GetEffectiveScale, obj)
-    local scale = objectScale and objectScale / UIParent:GetEffectiveScale() or inheritedScale or 1
+    local uiScale = query(UIParent.GetEffectiveScale, UIParent)
+    if objectScale and objectScale > 0 and uiScale and uiScale > 0 then
+        return objectScale / uiScale
+    end
+    return inheritedScale or 1
+end
+local function bounds(obj, inheritedScale)
+    if not obj then return end
+    local top, bottom = query(obj.GetTop, obj), query(obj.GetBottom, obj)
+    if (not top or not bottom or top <= bottom) and type(obj.GetRect) == "function" then
+        local ok, _, b, _, h = pcall(obj.GetRect, obj)
+        if ok then
+            b, h = public(b), public(h)
+            if type(b) == "number" and type(h) == "number" and h > 0 then
+                bottom, top = b, b + h
+            end
+        end
+    end
+    if not top or not bottom or top <= bottom then return end
+    local scale = scaleFor(obj, inheritedScale)
     return top * scale, bottom * scale, scale
 end
+local function rectOf(obj, inheritedScale)
+    if not obj then return end
+    local top, bottom, scale = bounds(obj, inheritedScale)
+    local left, width = query(obj.GetLeft, obj), query(obj.GetWidth, obj)
+    if (not top or not left or not width or width <= 0) and type(obj.GetRect) == "function" then
+        local ok, l, b, w, h = pcall(obj.GetRect, obj)
+        if ok then
+            l, b, w, h = public(l), public(b), public(w), public(h)
+            if type(l) == "number" and type(b) == "number" and type(w) == "number" and type(h) == "number"
+                and w > 0 and h > 0 then
+                scale = scaleFor(obj, inheritedScale)
+                return (b + h) * scale, b * scale, l * scale, w * scale, scale
+            end
+        end
+    end
+    if not top or not left or not width or width <= 0 then return end
+    return top, bottom, left * scale, width * scale, scale
+end
+local function viewport(frame)
+    local top, bottom, left, width, scale = rectOf(frame)
+    if top then return top, bottom, left, width, scale end
+    local container = field(frame, "FontStringContainer")
+    if container then
+        top, bottom, left, width, scale = rectOf(container)
+        if top then return top, bottom, left, width, scale end
+    end
+    local dock = frame.isDocked and (field(frame, "dock") or GENERAL_CHAT_DOCK)
+    local primary = dock and field(dock, "primary")
+    if primary and primary ~= frame then
+        top, bottom, left, width, scale = rectOf(primary)
+        if top then return top, bottom, left, width, scale end
+    end
+    local bg = field(frame, "Background")
+    if bg then
+        top, bottom, left, width, scale = rectOf(bg)
+        if top then
+            local s = scale or 1
+            local inTop, inBottom = top - 3 * s, bottom + 6 * s
+            local inLeft, inWidth = left + 2 * s, width - 17 * s
+            if inTop > inBottom and inWidth > 0 then
+                return inTop, inBottom, inLeft, inWidth, scale
+            end
+        end
+    end
+end
 local function position(v, frame)
-    local top, bottom, scale = bounds(frame)
-    local left, width = query(frame.GetLeft, frame), query(frame.GetWidth, frame)
-    if not top or not left or not width then
+    local top, bottom, left, width, scale = viewport(frame)
+    if not top then
         panel:ClearAllPoints()
         panel:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 110)
         v.width = nil
         return
     end
     v.scale = scale
-    left, width = left * scale, width * scale
     if v.left ~= left or v.width ~= width or v.top ~= top or v.bottom ~= bottom then
         v.left, v.width, v.top, v.bottom = left, width, top, bottom
         panel:ClearAllPoints()
@@ -572,7 +640,7 @@ end
 local function mark(v, row, top, bottom)
     -- Point at the start of a wrapped message, not its last line. Clip to
     -- the viewport and snap to physical pixels so small layout shifts are inert.
-    local lines = max(1, query(row.GetNumLines, row) or 1)
+    local lines = max(1, (row and query(row.GetNumLines, row)) or 1)
     local lineHeight = (top - bottom) / lines
     top, bottom = min(top, v.top), max(bottom, v.bottom)
     if top <= bottom then return end
@@ -585,11 +653,80 @@ local function mark(v, row, top, bottom)
         v.markSize = size
     end
     if x ~= v.markX or y ~= v.markY then
+        marker:ClearAllPoints()
         marker:SetPoint("RIGHT", UIParent, "BOTTOMLEFT", x, y)
         v.markX, v.markY = x, y
     end
-    v.markedKey = v.key
+    v.markedKey, v.markedRank = v.key, v.rank
     if not marker:IsShown() then marker:Show() end
+    return true
+end
+local function leadingBounds(v, frame, row)
+    local lineHeight = row and query(row.GetLineHeight, row)
+    if not lineHeight or lineHeight <= 0 then
+        if type(frame.GetFont) == "function" then
+            local ok, _, size = pcall(frame.GetFont, frame)
+            size = ok and public(size)
+            if type(size) == "number" and size > 0 then lineHeight = size end
+        end
+    end
+    lineHeight = (lineHeight and lineHeight > 0 and lineHeight or 18) * (v.scale or 1)
+    local insertTop = query(frame.GetInsertMode, frame) == (SCROLLING_MESSAGE_FRAME_INSERT_MODE_TOP or 1)
+    if insertTop then
+        return v.top, max(v.bottom, v.top - lineHeight)
+    end
+    return min(v.top, v.bottom + lineHeight), v.bottom
+end
+local function scanContainer(frame, key)
+    local container = field(frame, "FontStringContainer")
+    if not container or type(container.GetRegions) ~= "function" then return nil, 0 end
+    local function match(ok, ...)
+        if not ok then return nil, 0 end
+        local found, count = nil, 0
+        for i = 1, select("#", ...) do
+            local region = public(select(i, ...))
+            if type(region) == "table" and not (region.IsForbidden and region:IsForbidden()) then
+                local info = field(region, "messageInfo")
+                if info ~= nil then
+                    count = count + 1
+                    if key ~= nil and info == key and not found then found = region end
+                end
+            end
+        end
+        return found, count
+    end
+    return match(pcall(container.GetRegions, container))
+end
+local function findInContainer(frame, key)
+    local region = scanContainer(frame, key)
+    return region
+end
+local function findRow(frame, rows, rowIndex, key, buffer)
+    local hasBuffer = key ~= nil and buffer ~= nil and type(buffer.GetEntryAtIndex) == "function"
+    local hasRows = type(rows) == "table" and #rows > 0
+    if hasRows then
+        local row = public(rows[rowIndex])
+        if not hasBuffer then return row, row ~= nil, rowIndex, false end
+        if row and field(row, "messageInfo") == key then return row, true, rowIndex, false end
+        local hasAnyInfo = false
+        for i = 1, #rows do
+            local candidate = public(rows[i])
+            if candidate then
+                local info = field(candidate, "messageInfo")
+                if info == key then return candidate, true, i, false end
+                if info ~= nil then hasAnyInfo = true end
+            end
+        end
+        local region = findInContainer(frame, key)
+        if region then return region, true, rowIndex, false end
+        if hasAnyInfo then return nil, false, rowIndex, false end
+        return row, row ~= nil, rowIndex, false
+    end
+    if hasBuffer then
+        local region = findInContainer(frame, key)
+        if region then return region, true, rowIndex, false end
+    end
+    return nil, false, rowIndex, true
 end
 local function scroll(v, offset)
     local frame = v.frame
@@ -609,7 +746,7 @@ local function refresh(v, move)
     position(v, frame)
     if count < 1 then
         if v.key then feedback(v) end
-        v.key, v.rank, v.author, v.expired, v.markedKey = nil, nil, nil, nil, nil
+        v.key, v.rank, v.author, v.expired, v.markedKey, v.markedRank = nil, nil, nil, nil, nil, nil
         v.offset = 0
         marker:Hide(); setTitle("暂无消息"); return
     end
@@ -626,7 +763,7 @@ local function refresh(v, move)
     if not rank then
         if not v.expired then
             feedback(v)
-            v.key, v.author, v.expired, v.markedKey = nil, nil, true, nil
+            v.key, v.author, v.expired, v.markedKey, v.markedRank = nil, nil, true, nil, nil
             if v.direction then v.direction = 0 end -- stop a held auto-repeat
             marker:Hide(); setTitle("消息已移出记录")
             return
@@ -659,27 +796,51 @@ local function refresh(v, move)
     v.rank, v.count, v.key, v.restricted, v.expired = rank, count, key, restricted, false
 
     local rows = public(frame.visibleLines)
+    local hasRows = type(rows) == "table" and #rows > 0
+    local containerRows = 0
+    if not hasRows and v.width then
+        local _, n = scanContainer(frame, nil)
+        containerRows = n
+    end
     -- Without line geometry, scroll the selected message to the leading edge
     -- instead of guessing a pixel height or drawing on the wrong line.
-    local capacity = rows and v.width and max(1, #rows) or 1
+    local capacity = v.width and (hasRows and #rows or (containerRows > 0 and containerRows)) or 1
     local wanted = min(rank - 1, max(offset, rank - capacity))
     scroll(v, wanted)
     offset = v.offset
     local rowIndex = rank - offset
-    local row = rows and public(rows[rowIndex])
     -- Keep the last committed arrow in place across transient native layout
     -- passes. Never hide/show it per scroll tick or attach it to a recycled row.
     if frame.isDisplayDirty or frame.isLayoutDirty then return end
-    if not rows or #rows == 0 or not v.width then marker:Hide(); return end
-    if not row then return end
+    if not v.width then marker:Hide(); return end
     local buffer = public(frame.historyBuffer)
-    if key and buffer and buffer.GetEntryAtIndex and public(row.messageInfo) ~= key then return end
-    local top, bottom = bounds(row, v.scale)
-    if not top then return end
-    if rowIndex > 1 and (top > v.top + .5 or bottom < v.bottom - .5) then
-        scroll(v, offset + 1)
-    else
-        mark(v, row, top, bottom)
+    local row, matched, foundIndex, noRows = findRow(frame, rows, rowIndex, key, buffer)
+    if foundIndex then rowIndex = foundIndex end
+    if matched then
+        local top, bottom = bounds(row, v.scale)
+        if top then
+            if rowIndex > 1 and (top > v.top + .5 or bottom < v.bottom - .5) then
+                scroll(v, offset + 1)
+                if v.offset ~= offset then return end
+            end
+            if mark(v, row, top, bottom) then return end
+            if offset == rank - 1 and frame:GetScrollOffset() == offset then
+                local leadTop, leadBottom = leadingBounds(v, frame, row)
+                mark(v, row, leadTop, leadBottom)
+            end
+            return
+        end
+        if offset < rank - 1 then
+            scroll(v, rank - 1)
+            if v.offset ~= offset then return end
+        end
+        if offset == rank - 1 and frame:GetScrollOffset() == offset then
+            local leadTop, leadBottom = leadingBounds(v, frame, row)
+            mark(v, row, leadTop, leadBottom)
+        end
+    elseif noRows and offset == rank - 1 and frame:GetScrollOffset() == offset then
+        local leadTop, leadBottom = leadingBounds(v, frame, nil)
+        mark(v, nil, leadTop, leadBottom)
     end
 end
 
@@ -699,6 +860,7 @@ function B.Stop()
     if title then title:SetText("") end
 end
 function B.Active() return view ~= nil end
+function B.Frame() return view and view.frame end
 function B.Start(edit)
     local frame = chatFor(edit)
     if not frame then return false end
@@ -717,10 +879,12 @@ function B.PinViewport()
     local v = view
     if not v or v.expired or not v.rank then return end
     local frame = v.frame
-    if not frame.isDisplayDirty and frame:GetScrollOffset() == v.offset then return end
+    local needsMark = not frame.isDisplayDirty and not frame.isLayoutDirty
+        and (not marker or not marker:IsShown() or v.markedKey ~= v.key or v.markedRank ~= v.rank)
+    if not needsMark and not frame.isDisplayDirty and frame:GetScrollOffset() == v.offset then return end
     if chatFor(v.edit) ~= frame then return end
     local count = frame:GetNumMessages()
-    if count ~= v.count or (v.key and keyAt(frame, count, v.rank) ~= v.key) then
+    if needsMark or count ~= v.count or (v.key and keyAt(frame, count, v.rank) ~= v.key) then
         refresh(v)
     elseif frame:GetScrollOffset() ~= v.offset then
         scroll(v, v.offset)

@@ -497,12 +497,55 @@ local function ButtonIndex(gp, key)
     if ok and type(index) == "number" and index >= 0 then return index end
 end
 
-local function ChatDock()
-    local chat = activeEditBox.chatFrame
+local function DockTarget(box)
+    if not box or not box.HasFocus or not box:HasFocus() then return end
+    local chat = box.chatFrame
     local dock = chat and chat.isDocked and chat.dock
     if not dock or dock ~= GENERAL_CHAT_DOCK or not dock.selected or addon.db.diagnosticVisualOnly
         or not chat.HasGamepadFocus or not chat:HasGamepadFocus() then return end
+    return box, dock
+end
+
+local function ChatDock()
+    local _, dock = DockTarget(activeEditBox)
     return dock
+end
+
+local function RetargetBrowse()
+    if not Browse.Active() or (InCombatLockdown and InCombatLockdown()) or Browse.MenuOpen() then return false end
+    local oldChat = activeEditBox and activeEditBox.chatFrame
+    if not oldChat or not oldChat.isDocked or oldChat.dock ~= GENERAL_CHAT_DOCK then return false end
+    local box, dock = DockTarget(activeEditBox)
+    if not box then box, dock = DockTarget(addon.GetActiveEditBox()) end
+    if not box or not dock then return false end
+    local chat = box.chatFrame
+    if chat.IsGamepadMenuOpen and chat:IsGamepadMenuOpen() then return false end
+    local target = dock.selected
+    if not target or (target.IsVisible and not target:IsVisible()) then return false end
+    if target == Browse.Frame() and box == activeEditBox then return false end
+    ResetTabs()
+    stickArmed, padHeld = false, {}
+    Browse.Stop()
+    activeEditBox = box
+    local ok, started = pcall(Browse.Start, activeEditBox)
+    if not ok or not started then
+        BrowseFailed()
+        SwitchPage("CHANNELS")
+        RefreshEditHUD()
+        return true
+    end
+    if not padBound then
+        local bound, installed = pcall(ReservePad)
+        if not bound or not installed then
+            StopBrowsing()
+            SwitchPage("CHANNELS")
+            RefreshEditHUD()
+            if UIErrorsFrame then UIErrorsFrame:AddMessage("聊天轮盘：无法临时绑定十字键",1,.72,.35) end
+            return true
+        end
+    end
+    wheel:SetAlpha(0)
+    return true
 end
 
 local function NativeTab(frame, dock)
@@ -587,12 +630,18 @@ end
 function addon.PollR3(elapsed)
     if not wheel or not wheel:IsShown() or addon.preview then return end
     if not activeEditBox or not activeEditBox.HasFocus or not activeEditBox:HasFocus() then
-        addon.HideWheel() -- do not wait for the slower chat focus poll to release R3
-        return
+        if not RetargetBrowse() then
+            addon.HideWheel() -- do not wait for the slower chat focus poll to release R3
+            return
+        end
+    end
+    local dock = ChatDock()
+    if Browse.Active() and dock and ((tabWindow and tabWindow ~= dock.selected) or Browse.Frame() ~= dock.selected) then
+        RetargetBrowse()
+        dock = ChatDock()
     end
     if Browse.Active() and not pcall(Browse.PinViewport) then BrowseFailed(); return end
     r3Elapsed = r3Elapsed + (elapsed or 0)
-    local dock = ChatDock()
     if not dock then ResetTabs() end
     if not dock and r3Elapsed < R3_POLL_INTERVAL then return end
     local gp = _G.C_GamePad
@@ -605,9 +654,13 @@ function addon.PollR3(elapsed)
             PollTabs(dock, gp, buttons, base)
         end
         if (tabWindow and tabWindow ~= dock.selected) or not activeEditBox:HasFocus() then
-            -- This also cancels an armed edit or browse action with a shared box.
-            addon.HideWheel()
-            return
+            -- Outside browse, switching tabs resets the wheel and disarms pending actions.
+            if not RetargetBrowse() then
+                addon.HideWheel()
+                return
+            end
+            dock = ChatDock()
+            if dock and buttons then PollTabs(dock, gp, buttons, base) end
         end
     end
     if r3Elapsed < R3_POLL_INTERVAL then return end
@@ -648,8 +701,10 @@ function addon.PollR3(elapsed)
     end
     -- Do not reserve a ping which was already pressed before opening chat.
     if r3WaitForRelease then ReserveR3() end
+    local r3Released = r3WasDown
     if r3WasDown and not r3Consumed then ToggleEditMode() end
     r3WasDown, r3WaitForRelease = false, false
+    if r3Released and dock and buttons and activeEditBox and activeEditBox:HasFocus() then PollTabs(dock, gp, buttons, base) end
     if Browse.Active() then
         latestReady = true
         local ok, keep = pcall(Browse.Update, dt)
@@ -710,8 +765,19 @@ local function onStick(_, key, dx, dy, strength)
     local length = type(strength)=='number' and strength or math.sqrt(dx*dx+dy*dy)
     local neutral = length <= .24
     if r3WasDown then stickCentered = neutral; return end
-    if not addon.preview and (not activeEditBox or not activeEditBox:HasFocus() or (InCombatLockdown and InCombatLockdown())) then
-        addon.HideWheel(); return
+    if not addon.preview then
+        if InCombatLockdown and InCombatLockdown() then addon.HideWheel(); return end
+        local focusLost = not activeEditBox or not activeEditBox:HasFocus()
+        local dockChanged = Browse.Active() and GENERAL_CHAT_DOCK and GENERAL_CHAT_DOCK.selected
+            and Browse.Frame() ~= GENERAL_CHAT_DOCK.selected
+            and activeEditBox and activeEditBox.chatFrame and activeEditBox.chatFrame.dock == GENERAL_CHAT_DOCK
+        if focusLost or dockChanged then
+            if RetargetBrowse() then
+                stickCentered, stickArmed = neutral, false
+                return
+            end
+            if focusLost then addon.HideWheel(); return end
+        end
     end
     if not neutral and not (stickCentered or stickArmed) then return end
     if Browse.Active() then
