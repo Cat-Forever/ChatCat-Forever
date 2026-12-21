@@ -761,7 +761,7 @@ do
     assert(bar.point[1]=='BOTTOM' and near(bar.point[4],360) and near(bar.point[5],272))
     local function status(text)
         local current=bar.labels[1].text
-        assert(bar.shown and current:find(text,1,true) and not current:find('距最新',1,true),current)
+        assert(bar.shown and padLive() and current:find(text,1,true) and not current:find('距最新',1,true),current)
     end
     -- Assert selection by comparing the native message to the arrow's actual
     -- screen coordinates, rather than exposing a debug counter in the title.
@@ -772,6 +772,7 @@ do
     end
     local function arrowOnly(rank)
         assert(B.Active() and mark.shown and not bar.shown and bar.labels[1].text=='','expected only the browse arrow')
+        assert(not next(padBinds) and binding==guard,'hidden speaker panel must release all four directions, not R3')
         if rank then selected(rank) end
     end
     local flips=0
@@ -808,7 +809,7 @@ do
     stick(0,0);tick(3);local offset=a.offset;tick(8);assert(a.offset==offset)
     stick(90);tick(95);stick(0,0);tick();selected(40)
     assert(flips==0,'arrow blinked on a native redraw or scroll')
-    stick(90);a:push('顶掉旧记录',47);tick(25);assert(not bar.shown and not mark.shown);stick(0,0)
+    stick(90);a:push('顶掉旧记录',47);assert(not next(padBinds));tick(25);assert(not bar.shown and not mark.shown);stick(0,0)
     pressR3();tick();status('顶掉旧记录');draft()
     local function latest(...)
         a:push(...);a:render();pressR3();tick()
@@ -863,6 +864,7 @@ do
     b.SetScrollOffset=setOffset;b.ScrollToBottom=nil;b.offset=0;b.entries={};b:push('新记录',1)
     b.visibleLines=nil;b.historyBuffer=nil;b:push('后来的消息',2);hold();choose(90);sample();assert(b.offset==1);status('新记录-甲服')
     pressR3();sample();assert(b.offset==0);exitBrowse();dock.selected=a
+    a:ScrollToBottom();a:render() -- exercise cleanup with a real speaker and all four overrides active
     hold();edit.focused=false;sample();assert(not w.shown and not B.Active() and not binding and not mark.shown)
     edit.focused=true;r3=false;poll();hold();addon.SetAutoOpen(false);assert(not B.Active() and not binding and not bar.shown)
     addon.SetAutoOpen(true);hold();addon.ShowWheel(nil,true);assert(not B.Active() and not binding and w.alpha==1)
@@ -921,10 +923,13 @@ do
             f.offset=0;f:push(...);f:render();r3=false;poll();draft()
             assert(w.shown and binding==guard and not hub.shown)
             assert(not next(padBinds))
-            local n=#invited;edge(true);sample();sample(.43);assert(B.Active() and padLive());edge(true);sample(.7)
-            key('PADDRIGHT',true);key('PADDRIGHT',false);left() -- entry R3 still held
-            key('PADDUP',true);key('PADDUP',false);key('PADDDOWN',true);key('PADDDOWN',false)
+            local n=#invited;edge(true);sample();sample(.43);assert(B.Active());edge(true);sample(.7)
+            if bar.shown then
+                key('PADDRIGHT',true);key('PADDRIGHT',false);left() -- entry R3 still held
+                key('PADDUP',true);key('PADDUP',false);key('PADDDOWN',true);key('PADDDOWN',false)
+            else arrowOnly(1) end
             edge(false);sample();assert(#invited==n and B.Active() and not hub.shown)
+            if not bar.shown then arrowOnly(1);return end
             hint('邀请');hint('密语');hint('屏蔽');hint('举报');selected(1)
             local labels=bar.labels[2].text:gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r',''):gsub('%s+',' ')
             assert(labels=='← 密语 → 邀请 ↑ 屏蔽 ↓ 举报',labels)
@@ -948,7 +953,16 @@ do
             local n=#invited;key('PADDRIGHT',true);key('PADDRIGHT',false);sample();assert(#invited==n and not hub.shown);draft()
         end
         local function noAction()
-            blocked();assert(B.Active());left();assert(B.Active() and padLive());draft()
+            if bar.shown then blocked() end
+            if bar.shown then left();assert(padLive())
+            else
+                assert(not next(padBinds))
+                -- An old queued click must also be inert after the overrides have gone.
+                for _,button in pairs(padMap) do
+                    padGuard.scripts.OnClick(padGuard,button,true);padGuard.scripts.OnClick(padGuard,button,false)
+                end
+            end
+            assert(B.Active() and binding==guard);draft()
         end
         local function checkTell(name,kind)
             assert(not B.Active() and w.shown and w.alpha==1 and binding==guard and f.allowed and not next(padBinds))
@@ -983,7 +997,7 @@ do
         start('窗口切换',648);dock.selected=a;blocked();dock.selected=f
         start('元数据变化',649);f.entries[1].args[11]=888;noAction()
         start('元数据变化',650,'CHAT_MSG_CHANNEL','Player-12-9');f.entries[1].args[12]='Player-12-8';noAction()
-        start('锁定',651);locked=true;noAction();hint('限制');locked=false
+        start('锁定',651);locked=true;noAction();arrowOnly(1);locked=false;tick();status('锁定-甲服')
         for _,row in ipairs({{'系统内容',610,'CHAT_MSG_SYSTEM'},{'发出的密语',611,'CHAT_MSG_WHISPER_INFORM'},
           {'没有该账号',612,'CHAT_MSG_BN_WHISPER',nil,72},{'假人',613,'CHAT_MSG_SAY','Creature-2-8'},
           {'受限',912},{'Restricted',614},{'旧记录',620},{'自己-甲服',630},{'冲突',621,'CHAT_MSG_CHANNEL','Player-1-11'}})do
@@ -1018,7 +1032,8 @@ do
         start('另一目标',659);choose(90);tick();status('只读模式');invite('只读模式')
         tick(39);hint('屏蔽');choose(90);tick();left();checkTell('只读模式')
         assert(menus==0 and #invited==7 and pingCount==pingsBefore)
-        start('自己-甲服',661);noAction();hint('你自己')
+        start('自己-甲服',661);noAction();arrowOnly(1)
+        start('自己-其他服',662);status('自己-其他服')
         start('系统',662,'CHAT_MSG_SYSTEM');noAction();arrowOnly(1)
         start('小白-乙 服',663,'CHAT_MSG_SAY','Player-2-55');invite('小白-乙服');left();checkTell('小白-乙服')
         start('小白-其他服',664,'CHAT_MSG_SAY','Player-2-55');noAction();hint('服务器不一致')
@@ -1055,7 +1070,48 @@ do
             start(who,835,'CHAT_MSG_CHANNEL','Player-91-55');noAction();arrowOnly(1)
             start('青山',836,'CHAT_MSG_CHANNEL','Player-91-55');assert(bar.labels[1].text==who);invite(who);left();checkTell(who)
             start(who,837,'CHAT_MSG_CHANNEL','Player-91-55');invite(who);left();checkTell(who)
-            start('青山 自己',838);noAction();hint('你自己')
+            start('青山 自己',838);noAction();arrowOnly(1)
+            choose(90);status(who);selected(2)
+            pressR3();arrowOnly(1);draft()
+            -- A direction already held on the self row belongs to the game.
+            -- Wait for release before capturing any direction on the next player.
+            do
+                local savedPad=C_GamePad
+                local indices={PADRSTICK=0,PADDLEFT=1,PADDRIGHT=2,PADDUP=3,PADDDOWN=4}
+                local buttons={}
+                C_GamePad={ButtonBindingToIndex=function(k)return indices[k] end,
+                    GetDeviceMappedState=function()return {buttons=buttons} end}
+                for base=0,1 do
+                    buttons={[base]=false}
+                    for k,button in pairs(padMap) do
+                        local index=base+indices[k]
+                        buttons[index]=true;choose(90);tick(2)
+                        assert(bar.shown and not next(padBinds) and binding==guard);selected(2)
+                        padGuard.scripts.OnClick(padGuard,button,true)
+                        buttons[index]=false;tick();status(who);draft()
+                        padGuard.scripts.OnClick(padGuard,button,false)
+                        choose(-90);arrowOnly(1)
+                    end
+                end
+                C_GamePad=savedPad
+                failRight=true;choose(90);failRight=false
+                assert(not B.Active() and not next(padBinds) and not bar.shown and w.alpha==1 and binding==guard)
+                assert(calls.error:find('十字键',1,true));draft()
+                print('PASS: all held directions defer D-pad capture until release, zero/one-based input, rollback on re-acquisition failure')
+            end
+            local savedGUID=UnitGUID
+            UnitGUID=function(unit)assert(unit=='player');return 'Player-91-90' end
+            start('名称 不同',847,'CHAT_MSG_CHANNEL','Player-91-90');arrowOnly(1);noAction()
+            UnitGUID=savedGUID
+            local savedName=NameUtil.GetUnmodifiedUnitFullName
+            NameUtil.GetUnmodifiedUnitFullName=nil
+            start('青山 自己',848);arrowOnly(1)
+            NameUtil.GetUnmodifiedUnitFullName=savedName
+            local savedSelf=BNIsSelf
+            BNIsSelf=function(uid)return uid==71 end
+            start('战网本人',849,'CHAT_MSG_BN_WHISPER',nil,71);arrowOnly(1);noAction()
+            BNIsSelf=savedSelf
+            print('PASS: own full name, GUID and Battle.net identity keep only the arrow; a different surname or realm re-enables the D-pad')
             start('青山',839);noAction();arrowOnly(1)
             start('青山  夜雨',840);noAction()
             start('青山 夜雨',841);f.entries[1].args[2]='青山 秋雨';noAction();hint('发言人已变化')
@@ -1132,8 +1188,8 @@ do
             start('测试玩家',916);deny=true;reject('PADDDOWN');deny=false
             local previous=ReportFrame;ReportFrame=nil;reject('PADDDOWN');ReportFrame=previous
             addon.db.diagnosticNoCommands=true;reject('PADDDOWN');reject('PADDUP');addon.db.diagnosticNoCommands=false
-            start('自己-甲服',917);reject('PADDUP');reject('PADDDOWN')
-            start('系统提示',918,'CHAT_MSG_SYSTEM');reject('PADDUP');reject('PADDDOWN')
+            start('自己-甲服',917);arrowOnly(1);noAction()
+            start('系统提示',918,'CHAT_MSG_SYSTEM');arrowOnly(1);noAction()
             start('被替换',919);f.entries[1].args[2]='其他玩家';reject('PADDUP');reject('PADDDOWN')
             start('失焦失败',920);local clear=edit.ClearFocus;edit.ClearFocus=function()end
             key('PADDUP',true);assert(not B.Active() and not binding and edit.focused and calls.error:find('已取消'));draft()
@@ -1770,10 +1826,10 @@ do
 
     -- An empty tab or a combat log row must not put a placeholder over its tab strip.
     tap(rb)
-    assert(B.Active() and w.alpha==0 and padLive());expectTabs(4,nil)
+    assert(B.Active() and w.alpha==0 and not next(padBinds));expectTabs(4,nil)
     assert(not barFrame.shown and markFrame.shown and near(markFrame.point[5],163.75))
     t7:push(nil,nil,'COMBAT_LOG_EVENT_UNFILTERED');renderFrame(.05)
-    assert(not barFrame.shown and markFrame.shown and near(markFrame.point[5],165))
+    assert(not barFrame.shown and markFrame.shown and not next(padBinds) and near(markFrame.point[5],165))
     padGuard.scripts.OnClick(padGuard,'LeftButton',true);padGuard.scripts.OnClick(padGuard,'LeftButton',false)
     assert(B.Active() and not barFrame.shown and markFrame.shown and t7.editBox.tell=='对象5')
     -- Boundary RB at rightmost tab stays in browse mode.
@@ -1781,7 +1837,7 @@ do
 
     -- LB back to ChatFrame6 -> ChatFrame5 -> ChatFrame4 -> ChatFrame1: stays in browse mode the whole way!
     tap(lb);assert(B.Active() and w.alpha==0 and dock.selected==t6);expectTabs(3,5)
-    assert(barFrame.shown and markFrame.shown and barFrame.labels[1].text=='受限旧-甲服' and near(barFrame.point[5],272))
+    assert(barFrame.shown and markFrame.shown and padLive() and barFrame.labels[1].text=='受限旧-甲服' and near(barFrame.point[5],272))
     tap(lb);assert(B.Active() and w.alpha==0 and dock.selected==t5);expectTabs(2,4)
     tap(lb);assert(B.Active() and w.alpha==0 and dock.selected==t4);expectTabs(1,3)
     tap(lb);assert(B.Active() and w.alpha==0 and dock.selected==t1);expectTabs(nil,2)

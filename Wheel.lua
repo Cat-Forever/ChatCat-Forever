@@ -330,6 +330,23 @@ local function ToggleEditMode()
 end
 
 -- ChatCat's existing browse, R3 and native shoulder binding controllers.
+local function ButtonIndex(gp, key)
+    local ok, index = pcall(gp.ButtonBindingToIndex, key)
+    if ok and type(index) == "number" and index >= 0 then return index end
+end
+
+-- ButtonBindingToIndex is ordinarily zero-based while Lua mapped-state
+-- arrays are one-based; also allow clients exposing index zero explicitly.
+local function ReadButtons(gp)
+    if not gp or type(gp.GetDeviceMappedState) ~= "function" or type(gp.ButtonBindingToIndex) ~= "function" then return end
+    if not r3Resolved then
+        r3Resolved = true
+        r3Index = ButtonIndex(gp, "PADRSTICK")
+    end
+    local ok, state = pcall(gp.GetDeviceMappedState)
+    if ok and type(state) == "table" and type(state.buttons) == "table" then return state.buttons end
+end
+
 -- D-pad overrides have their own owner. Clearing them must not also clear
 -- the ordinary chat wheel's R3 override. Never modify saved game bindings.
 local padGuard, padBound, padHeld = nil, false, {}
@@ -337,12 +354,12 @@ local padName = addonName .. "BrowseDPad"
 local function ReleasePad()
     padHeld = {}
     if not padBound or (InCombatLockdown and InCombatLockdown()) then return end
-    if pcall(ClearOverrideBindings, padGuard) then padBound = false end
+    local ok, result = pcall(ClearOverrideBindings, padGuard)
+    if ok and result ~= false then padBound = false end
 end
 
 local function StopBrowsing()
     stickArmed, latestReady = false, false
-    ReleasePad()
     Browse.Stop()
     wheel:SetAlpha(1)
 end
@@ -404,17 +421,38 @@ local function ReservePad()
     end
     return true
 end
-local function StartBrowsing()
-    if addon.db.diagnosticVisualOnly then return end
-    latestReady = false
-    local ok, started = pcall(Browse.Start, activeEditBox)
-    if not ok or not started then BrowseFailed(); return end
+-- Give all four directions back to the game whenever the panel is hidden.
+-- Don't capture a press that began on a different row or a native control.
+local function SyncPad(shown)
+    if not shown then
+        if padBound then ReleasePad() end
+        return
+    end
+    if padBound or (InCombatLockdown and InCombatLockdown()) then return end
+    local gp = _G.C_GamePad
+    local buttons = ReadButtons(gp)
+    if buttons then
+        local base = buttons[0] ~= nil and 0 or 1
+        for _, action in pairs(padActions) do
+            local index = ButtonIndex(gp, action.key)
+            if index and buttons[index + base] then return end
+        end
+    end
     local bound, installed = pcall(ReservePad)
     if not bound or not installed then
         StopBrowsing()
         if UIErrorsFrame then UIErrorsFrame:AddMessage("聊天轮盘：无法临时绑定十字键",1,.72,.35) end
-        return
     end
+end
+local function OpenBrowse()
+    local ok, started = pcall(Browse.Start, activeEditBox, SyncPad)
+    if not ok or not started then BrowseFailed(); return false end
+    return Browse.Active() -- a failed partial binding stops the session
+end
+local function StartBrowsing()
+    if addon.db.diagnosticVisualOnly then return end
+    latestReady = false
+    if not OpenBrowse() then return end
     editMode, editChoice, stickArmed = false, nil, false
     selected = ConfirmedSlot()
     wheel:SetAlpha(0)
@@ -492,11 +530,6 @@ local function ResetTabs()
     ReleaseTabs()
 end
 
-local function ButtonIndex(gp, key)
-    local ok, index = pcall(gp.ButtonBindingToIndex, key)
-    if ok and type(index) == "number" and index >= 0 then return index end
-end
-
 local function DockTarget(box)
     if not box or not box.HasFocus or not box:HasFocus() then return end
     local chat = box.chatFrame
@@ -524,25 +557,13 @@ local function RetargetBrowse()
     if not target or (target.IsVisible and not target:IsVisible()) then return false end
     if target == Browse.Frame() and box == activeEditBox then return false end
     ResetTabs()
-    stickArmed, padHeld = false, {}
+    stickArmed = false
     Browse.Stop()
     activeEditBox = box
-    local ok, started = pcall(Browse.Start, activeEditBox)
-    if not ok or not started then
-        BrowseFailed()
+    if not OpenBrowse() then
         SwitchPage("CHANNELS")
         RefreshEditHUD()
         return true
-    end
-    if not padBound then
-        local bound, installed = pcall(ReservePad)
-        if not bound or not installed then
-            StopBrowsing()
-            SwitchPage("CHANNELS")
-            RefreshEditHUD()
-            if UIErrorsFrame then UIErrorsFrame:AddMessage("聊天轮盘：无法临时绑定十字键",1,.72,.35) end
-            return true
-        end
     end
     wheel:SetAlpha(0)
     return true
@@ -613,18 +634,6 @@ local function PollTabs(dock, gp, buttons, base)
         tabFailed = true
         ReleaseTabs()
     end
-end
-
--- ButtonBindingToIndex is ordinarily zero-based while Lua mapped-state
--- arrays are one-based; also allow clients exposing index zero explicitly.
-local function ReadButtons(gp)
-    if not gp or type(gp.GetDeviceMappedState) ~= "function" or type(gp.ButtonBindingToIndex) ~= "function" then return end
-    if not r3Resolved then
-        r3Resolved = true
-        r3Index = ButtonIndex(gp, "PADRSTICK")
-    end
-    local ok, state = pcall(gp.GetDeviceMappedState)
-    if ok and type(state) == "table" and type(state.buttons) == "table" then return state.buttons end
 end
 
 function addon.PollR3(elapsed)

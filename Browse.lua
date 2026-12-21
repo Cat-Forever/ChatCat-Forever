@@ -173,6 +173,7 @@ local function sender(frame, count, rank)
     if event == "CHAT_MSG_BN_WHISPER" then
         local uid = public(args[13])
         if type(uid) ~= "number" or uid <= 0 then return end
+        if BNIsSelf and query(BNIsSelf,uid) ~= false then return end
         local info = query(C_BattleNet and C_BattleNet.GetAccountInfoByID, uid)
         local tag = info and public(info.bnetAccountID) == uid and name(info.battleTag)
         if tag and tag:find("#",1,true) then return "战网 · " .. tag, nil, tag end
@@ -182,7 +183,7 @@ local function sender(frame, count, rank)
     -- Use only native sender metadata. A link embedded in message text is
     -- not evidence of authorship. In particular, never parse chat bodies.
     local guid = name(args[12]) or (id and name(query(chat and chat.GetChatLineSenderGUID, id)))
-    if guid and not guid:find("^Player%-") then return end
+    if guid and (not guid:find("^Player%-") or guid == query(UnitGUID,"player")) then return end
     local author = name(args[2])
     if regional(author) then
         local target = fullTarget(author, id, guid)
@@ -235,6 +236,23 @@ local function character(s)
     end
     return who, realm
 end
+-- Use the same identity check when presenting the actions and when executing
+-- them. A matching first name alone does not identify a Forever character.
+local function isMyCharacter(target)
+    if regional(target) then
+        local first, last = splitFull(target)
+        if not first then return false end
+        local me = name(query(NameUtil and NameUtil.GetUnmodifiedUnitFullName, "player"))
+            or name(query(UnitName,"player"))
+        return (me and me:lower() == target:lower()) or query(NameUtil and NameUtil.IsPlayerMe,first,last)
+    end
+    local who, realm = character(target)
+    local me = name(query(UnitName, "player"))
+    if not who or not me or who:lower() ~= me:lower() then return false end
+    if not realm then return true end
+    local home = name(query(GetNormalizedRealmName)) or name(query(GetRealmName))
+    return home and realm:lower() == home:gsub("%s+", ""):lower()
+end
 local function playerTarget(raw, resolved, initial)
     -- Match character and realm separately. Some APIs omit the local realm
     -- or use a version of the realm name that includes display spaces.
@@ -248,12 +266,9 @@ local function playerTarget(raw, resolved, initial)
             realm = realm or server
         end
     end
-    local me = name(query(UnitName, "player"))
-    local home = name(query(GetNormalizedRealmName)) or name(query(GetRealmName))
-    if me and who == me and (not realm or (home and realm == home:gsub("%s+", ""))) then
-        return nil, "这是你自己"
-    end
-    return realm and (who .. "-" .. realm) or who
+    local target = realm and (who .. "-" .. realm) or who
+    if isMyCharacter(target) then return nil, "这是你自己" end
+    return target
 end
 local function resolve(v)
     if not v or v ~= view or v.expired then return nil, "发言人已移出聊天记录" end
@@ -314,12 +329,7 @@ local function resolve(v)
         local target, why = fullTarget(raw, validLine and line or nil, guid)
         if not target then return nil, why end
         if not v.target or v.target:lower() ~= target:lower() then return nil, "发言人全名有变化，请重新选择" end
-        local first, last = splitFull(target)
-        local me = name(query(NameUtil and NameUtil.GetUnmodifiedUnitFullName, "player"))
-            or name(query(UnitName,"player"))
-        if (me and me:lower() == target:lower()) or query(NameUtil and NameUtil.IsPlayerMe,first,last) then
-            return nil, "这是你自己"
-        end
+        if isMyCharacter(target) then return nil, "这是你自己" end
         return {guid=guid, name=target}
     end
     local resolved
@@ -757,7 +767,7 @@ local function clearSelection(v, expired)
     v.key, v.rank, v.markedKey, v.markedRank = nil, nil, nil, nil
     v.expired = expired
 end
-local function refresh(v, move)
+local function refreshSelection(v, move)
     local frame = v.frame
     local count, offset = frame:GetNumMessages(), v.offset
     position(v, frame)
@@ -798,7 +808,9 @@ local function refresh(v, move)
         clearSender(v)
         if key and not restricted then
             local ok, label, target, tag = pcall(sender, frame, count, rank)
-            if ok then author, v.target, v.tag = public(label), name(target), name(tag) end
+            if ok and not (target and isMyCharacter(target)) then
+                author, v.target, v.tag = public(label), name(target), name(tag)
+            end
             local event, args = metadata(frame, count, rank)
             if type(args) == "table" then
                 v.event, v.line, v.guid, v.uid = event, public(args[11]), name(args[12]), public(args[13])
@@ -859,6 +871,13 @@ local function refresh(v, move)
     end
 end
 
+-- All selection paths (including AddMessage, held-stick repeats and R3)
+-- must reconcile the input owner, even on an empty or dirty viewport.
+local function refresh(v, move)
+    refreshSelection(v, move)
+    if v.onPanel then v.onPanel(panel:IsShown()) end
+end
+
 function B.Stop()
     local v = view
     view = nil
@@ -872,15 +891,16 @@ function B.Stop()
     end
     if marker then marker:Hide() end
     if panel then setSpeaker(nil) end
+    if v and v.onPanel then v.onPanel(false) end
 end
 function B.Active() return view ~= nil end
 function B.Frame() return view and view.frame end
-function B.Start(edit)
+function B.Start(edit, onPanel)
     local frame = chatFor(edit)
     if not frame then return false end
     if not panel then makeHUD() end
     B.RestoreScrolling()
-    view = { frame = frame, edit = edit }
+    view = { frame = frame, edit = edit, onPanel = onPanel }
     feedback(view)
     lockScroll(view)
     refresh(view)
