@@ -770,6 +770,10 @@ do
         local row=assert(f.visibleLines[rank-f.offset]);assert(row.messageInfo==f.entries[rank])
         assert(mark.shown and near(mark.point[4],65) and near(mark.point[5],(row.t-10)*1.5))
     end
+    local function arrowOnly(rank)
+        assert(B.Active() and mark.shown and not bar.shown and bar.labels[1].text=='','expected only the browse arrow')
+        if rank then selected(rank) end
+    end
     local flips=0
     mark:SetScript('OnShow',function() flips=flips+1 end)
     mark:SetScript('OnHide',function() flips=flips+1 end)
@@ -804,19 +808,23 @@ do
     stick(0,0);tick(3);local offset=a.offset;tick(8);assert(a.offset==offset)
     stick(90);tick(95);stick(0,0);tick();selected(40)
     assert(flips==0,'arrow blinked on a native redraw or scroll')
-    stick(90);a:push('顶掉旧记录',47);tick(25);status('消息已移出记录');assert(not bar.labels[1].text:find('R3') and not mark.shown);stick(0,0)
+    stick(90);a:push('顶掉旧记录',47);tick(25);assert(not bar.shown and not mark.shown);stick(0,0)
     pressR3();tick();status('顶掉旧记录');draft()
     local function latest(...)
         a:push(...);a:render();pressR3();tick()
     end
     latest('甲',404);status('小白-外服')
-    latest('某个收件人',408,'CHAT_MSG_WHISPER_INFORM');status('我 · 发出的密语')
+    latest('某个收件人',408,'CHAT_MSG_WHISPER_INFORM');arrowOnly(1)
     latest('私密姓名',410,'CHAT_MSG_BN_WHISPER',nil,71);status('云朵#7711')
-    latest('私密姓名',411,'CHAT_MSG_BN_WHISPER',nil,72);status('战网密语');assert(not bar.labels[1].text:find('私密姓名'))
-    latest('伪装',412,'CHAT_MSG_SYSTEM');status('非玩家消息')
-    latest('Restricted',413);status('无发言人信息')
-    latest('不可公开',912);status('受限消息')
-    latest('正常',913);status('正常-甲服');locked=true;tick();status('受限消息');locked=false;tick();status('正常-甲服')
+    latest('私密姓名',411,'CHAT_MSG_BN_WHISPER',nil,72);arrowOnly(1)
+    latest('伪装',412,'CHAT_MSG_SYSTEM');arrowOnly(1)
+    latest('Restricted',413);arrowOnly(1)
+    latest('不可公开',912);arrowOnly(1)
+    latest('正常',913);status('正常-甲服');locked=true;tick();arrowOnly(1);locked=false;tick();status('正常-甲服')
+    local beforeMoves=flips
+    choose(90);tick();arrowOnly(2)
+    choose(-90);tick();selected(1);status('正常-甲服')
+    assert(flips==beforeMoves and near(bar.point[5],272),'hiding the panel changed the arrow or the chat anchor')
     exitBrowse();draft();assert(not mark.shown and not bar.shown and bar.labels[1].text=='')
     assert(binds==origBinds and binding==guard and #frames==oldFrames+3 and not next(padBinds))
     assert(a.allowed and a.navInfo.currentScrollFrame==a)
@@ -841,8 +849,12 @@ do
     -- With a shared input box, always use the selected dock tab.
     dock.selected=b;hold();status('其他窗口-甲服');choose(90);tick();selected(1);assert(a.offset==6)
     dock.selected=a;choose(180);tick();assert(a.offset==6 and not B.Active() and not mark.shown and w.alpha==1)
-    b.entries={};b:render();dock.selected=b;hold();status('暂无消息');assert(not mark.shown)
-    b:push('新记录',1);tick();status('新记录-甲服');exitBrowse()
+    b.entries={};b:render();dock.selected=b;hold();arrowOnly()
+    pressR3();tick();arrowOnly();assert(not B.Whisper());draft()
+    b:push('新记录',1);tick();status('新记录-甲服');selected(1)
+    b.entries={};tick();arrowOnly();assert(not B.Whisper());draft();exitBrowse()
+    b:push('新记录',1)
+    print('PASS: unmatched rows and empty views keep only the arrow; a matched speaker restores the panel at its original anchor')
     local setOffset=b.SetScrollOffset
     b:SetScrollOffset(0);b:render();b:push('故障测试',2);b:render()
     b.SetScrollOffset=function()error('native scroll refused')end
@@ -1007,7 +1019,7 @@ do
         tick(39);hint('屏蔽');choose(90);tick();left();checkTell('只读模式')
         assert(menus==0 and #invited==7 and pingCount==pingsBefore)
         start('自己-甲服',661);noAction();hint('你自己')
-        start('系统',662,'CHAT_MSG_SYSTEM');noAction();hint('没有可操作的玩家')
+        start('系统',662,'CHAT_MSG_SYSTEM');noAction();arrowOnly(1)
         start('小白-乙 服',663,'CHAT_MSG_SAY','Player-2-55');invite('小白-乙服');left();checkTell('小白-乙服')
         start('小白-其他服',664,'CHAT_MSG_SAY','Player-2-55');noAction();hint('服务器不一致')
         start('小白',620,'CHAT_MSG_CHANNEL','Player-2-55');invite('小白-乙服');left();checkTell('小白-乙服')
@@ -1040,11 +1052,11 @@ do
             start(who,833,'CHAT_MSG_CHANNEL','Player-91-55');assert(bar.labels[1].text==who)
             f:push('青山 秋雨',834,'CHAT_MSG_CHANNEL','Player-91-56');tick(2);selected(2)
             invite(who);left();checkTell(who)
-            start(who,835,'CHAT_MSG_CHANNEL','Player-91-55');noAction();hint('全名不一致')
+            start(who,835,'CHAT_MSG_CHANNEL','Player-91-55');noAction();arrowOnly(1)
             start('青山',836,'CHAT_MSG_CHANNEL','Player-91-55');assert(bar.labels[1].text==who);invite(who);left();checkTell(who)
             start(who,837,'CHAT_MSG_CHANNEL','Player-91-55');invite(who);left();checkTell(who)
             start('青山 自己',838);noAction();hint('你自己')
-            start('青山',839);noAction();hint('完整姓名')
+            start('青山',839);noAction();arrowOnly(1)
             start('青山  夜雨',840);noAction()
             start('青山 夜雨',841);f.entries[1].args[2]='青山 秋雨';noAction();hint('发言人已变化')
             UnitNameFromGUID=function(guid)if guid=='Player-91-55' then return who,'不是姓名的一部分' end end
@@ -1614,7 +1626,7 @@ do
     local t5=makeChat(5,{noVisibleLines=true})
     local secretFirst=true
     local t6=makeChat(6,{secretRow=function(row,i)return secretFirst and row.messageInfo==t6.entries[1] or (secretFirst and t6.offset==0 and i>=1) end})
-    local t7=makeChat(7)
+    local t7=makeChat(7,{top=135}) -- shorter viewport below the combat log filters
     local tabs={t1,t4,t5,t6,t7}
     dock.primary=t1
     local function tabName(i)return 'ChatFrame'..tabs[i]:GetID()..'Tab' end
@@ -1756,15 +1768,20 @@ do
     choose(90);renderFrame(.05);renderFrame(.05)
     assert(barFrame.labels[1].text=='受限旧-甲服' and t6.offset==1 and markFrame.shown and near(markFrame.point[5],165))
 
-    -- RB -> ChatFrame7 (empty custom tab: stays in browse mode showing 暂无消息, no arrow, LB/RB still works to leave it!)
+    -- An empty tab or a combat log row must not put a placeholder over its tab strip.
     tap(rb)
     assert(B.Active() and w.alpha==0 and padLive());expectTabs(4,nil)
-    assert(barFrame.labels[1].text=='暂无消息' and not markFrame.shown)
+    assert(not barFrame.shown and markFrame.shown and near(markFrame.point[5],163.75))
+    t7:push(nil,nil,'COMBAT_LOG_EVENT_UNFILTERED');renderFrame(.05)
+    assert(not barFrame.shown and markFrame.shown and near(markFrame.point[5],165))
+    padGuard.scripts.OnClick(padGuard,'LeftButton',true);padGuard.scripts.OnClick(padGuard,'LeftButton',false)
+    assert(B.Active() and not barFrame.shown and markFrame.shown and t7.editBox.tell=='对象5')
     -- Boundary RB at rightmost tab stays in browse mode.
     tap(rb);assert(B.Active() and w.alpha==0 and dock.selected==t7);expectTabs(4,nil)
 
     -- LB back to ChatFrame6 -> ChatFrame5 -> ChatFrame4 -> ChatFrame1: stays in browse mode the whole way!
     tap(lb);assert(B.Active() and w.alpha==0 and dock.selected==t6);expectTabs(3,5)
+    assert(barFrame.shown and markFrame.shown and barFrame.labels[1].text=='受限旧-甲服' and near(barFrame.point[5],272))
     tap(lb);assert(B.Active() and w.alpha==0 and dock.selected==t5);expectTabs(2,4)
     tap(lb);assert(B.Active() and w.alpha==0 and dock.selected==t4);expectTabs(1,3)
     tap(lb);assert(B.Active() and w.alpha==0 and dock.selected==t1);expectTabs(nil,2)

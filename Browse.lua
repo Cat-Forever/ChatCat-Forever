@@ -165,34 +165,34 @@ local function fullTarget(raw, line, guid)
 end
 local function sender(frame, count, rank)
     local event, args = metadata(frame, count, rank)
-    if type(args) ~= "table" or not event then return "无发言人信息" end
+    if type(args) ~= "table" or not event or public(args[6]) == "GM" then return end
     local id = public(args[11])
     local chat = C_ChatInfo
     if type(id) ~= "number" or id <= 0 then id = nil end
-    if id and chat and query(chat.IsChatLineCensored, id) then return "受限消息" end
-    if event == "CHAT_MSG_WHISPER_INFORM" or event == "CHAT_MSG_BN_WHISPER_INFORM" then
-        return "我 · 发出的密语"
-    end
+    if id and chat and query(chat.IsChatLineCensored, id) then return end
     if event == "CHAT_MSG_BN_WHISPER" then
         local uid = public(args[13])
-        local info = uid and query(C_BattleNet and C_BattleNet.GetAccountInfoByID, uid)
+        if type(uid) ~= "number" or uid <= 0 then return end
+        local info = query(C_BattleNet and C_BattleNet.GetAccountInfoByID, uid)
         local tag = info and public(info.bnetAccountID) == uid and name(info.battleTag)
-        return tag and ("战网 · " .. tag) or "战网密语", nil, tag
+        if tag and tag:find("#",1,true) then return "战网 · " .. tag, nil, tag end
+        return
     end
-    if not playerEvents[event] then return "非玩家消息" end
+    if not playerEvents[event] then return end
     -- Use only native sender metadata. A link embedded in message text is
     -- not evidence of authorship. In particular, never parse chat bodies.
-    local guid = public(args[12]) or (id and query(chat and chat.GetChatLineSenderGUID, id))
+    local guid = name(args[12]) or (id and name(query(chat and chat.GetChatLineSenderGUID, id)))
+    if guid and not guid:find("^Player%-") then return end
     local author = name(args[2])
     if regional(author) then
-        local target = fullTarget(author, id, name(guid))
-        return target or author or "无发言人信息", target
+        local target = fullTarget(author, id, guid)
+        return target, target
     end
     if id and chat and (not author or not author:find("-",1,true)) then
         local resolved = name(query(chat.GetChatLineSenderName, id))
         if resolved then author = resolved end
     end
-    if type(guid) == "string" and guid:find("^Player%-") and GetPlayerInfoByGUID then
+    if guid and GetPlayerInfoByGUID then
         local ok, _, _, _, _, _, player, realm = pcall(GetPlayerInfoByGUID, guid)
         if ok and name(player) then
             if name(realm) then
@@ -202,7 +202,7 @@ local function sender(frame, count, rank)
             if not author then author = player end
         end
     end
-    if not author then return "无发言人信息" end
+    if not author then return end
     if author:find("-",1,true) then return author, author end
     local realm = name(query(GetNormalizedRealmName)) or name(query(GetRealmName))
     -- Only the label gets an inferred realm. Never use a guessed realm for player actions.
@@ -267,6 +267,7 @@ local function resolve(v)
     if v.restricted or (chat and chat.InChatMessagingLockdown and query(chat.InChatMessagingLockdown) ~= false) then
         return nil, "游戏暂时限制聊天操作"
     end
+    if not v.target and not v.tag then return nil, "没有可操作的玩家" end
     local frame = v.frame
     local count = frame:GetNumMessages()
     local rank = relocate(v, count)
@@ -503,8 +504,13 @@ local function focusArrow(texture)
     return 1, 1
 end
 
-local function setTitle(text)
-    if title:GetText() ~= text then title:SetText(text) end
+-- The panel describes a matched speaker. The arrow belongs to the viewport,
+-- so system lines and an empty combat log can still be browsed without a panel.
+local function setSpeaker(label)
+    local text = label or ""
+    local show = text ~= ""
+    if (title:GetText() or "") ~= text then title:SetText(text) end
+    if panel:IsShown() ~= show then panel:SetShown(show) end
 end
 
 local function makeHUD()
@@ -740,15 +746,27 @@ local function scroll(v, offset)
         if frame.ResetAllFadeTimes then frame:ResetAllFadeTimes() end
     end
 end
+local function clearSender(v)
+    v.event, v.line, v.guid, v.uid = nil, nil, nil, nil
+    v.raw, v.target, v.tag = nil, nil, nil
+end
+local function clearSelection(v, expired)
+    if v.rank then feedback(v) end
+    clearSender(v)
+    setSpeaker(nil)
+    v.key, v.rank, v.markedKey, v.markedRank = nil, nil, nil, nil
+    v.expired = expired
+end
 local function refresh(v, move)
     local frame = v.frame
     local count, offset = frame:GetNumMessages(), v.offset
     position(v, frame)
     if count < 1 then
-        if v.key then feedback(v) end
-        v.key, v.rank, v.author, v.expired, v.markedKey, v.markedRank = nil, nil, nil, nil, nil, nil
+        clearSelection(v, false)
         v.offset = 0
-        marker:Hide(); setTitle("暂无消息"); return
+        -- Indicate the insertion edge without selecting a player or reusing the last row.
+        if v.width then mark(v, nil, leadingBounds(v, frame)) else marker:Hide() end
+        return
     end
     -- R3 explicitly returns to live chat. If a line aged out, do not
     -- substitute another speaker until the player deliberately navigates.
@@ -762,10 +780,9 @@ local function refresh(v, move)
     end
     if not rank then
         if not v.expired then
-            feedback(v)
-            v.key, v.author, v.expired, v.markedKey, v.markedRank = nil, nil, true, nil, nil
+            clearSelection(v, true)
             if v.direction then v.direction = 0 end -- stop a held auto-repeat
-            marker:Hide(); setTitle("消息已移出记录")
+            marker:Hide()
             return
         end
         if not move then return end
@@ -775,12 +792,11 @@ local function refresh(v, move)
     end
     local key = keyAt(frame, count, rank)
     local restricted = query(C_ChatInfo and C_ChatInfo.InChatMessagingLockdown)
-    local changed = not v.author or key ~= v.key or v.restricted ~= restricted or (not key and rank ~= v.rank)
+    local changed = not v.rank or key ~= v.key or v.restricted ~= restricted or (not key and rank ~= v.rank)
     if changed then
         local author
-        v.event, v.line, v.guid, v.uid = nil, nil, nil, nil
-        v.raw, v.target, v.tag = nil, nil, nil
-        if not restricted then
+        clearSender(v)
+        if key and not restricted then
             local ok, label, target, tag = pcall(sender, frame, count, rank)
             if ok then author, v.target, v.tag = public(label), name(target), name(tag) end
             local event, args = metadata(frame, count, rank)
@@ -790,8 +806,7 @@ local function refresh(v, move)
             end
         end
         feedback(v)
-        v.author = author or "受限消息"
-        setTitle(v.author)
+        setSpeaker(author)
     end
     v.rank, v.count, v.key, v.restricted, v.expired = rank, count, key, restricted, false
 
@@ -856,8 +871,7 @@ function B.Stop()
         end
     end
     if marker then marker:Hide() end
-    if panel then panel:Hide() end
-    if title then title:SetText("") end
+    if panel then setSpeaker(nil) end
 end
 function B.Active() return view ~= nil end
 function B.Frame() return view and view.frame end
@@ -870,7 +884,6 @@ function B.Start(edit)
     feedback(view)
     lockScroll(view)
     refresh(view)
-    panel:Show()
     return true
 end
 -- R3 is sampled at a lower frequency than native drawing. Correct external
