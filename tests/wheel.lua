@@ -1968,7 +1968,8 @@ do
     print('PASS: Group Browser nameplate follows selected solo/leader, tab and window visibility, delayed names, delisting and protected data without input bindings')
 end
 
--- .41: the finder owns its own pair, independently of the wheel and its D-pad.
+-- .42: only the native finder button may open chat. Back must not fall
+-- through to the finder's CloseButton when chat releases its gamepad focus.
 do
     local parent,browser=widget(),widget()
     local oldParent,oldBrowser,oldApi=LFGParentFrame,LFGBrowseFrame,C_LFGList
@@ -1976,6 +1977,7 @@ do
     local oldSet,oldClear,oldDriver=SetOverrideBindingClick,ClearOverrideBindings,RegisterStateDriver
     local oldIcons,oldUtil=InputDeviceIconSetManager,InputIconTextureSetUtility
     local oldFocus,oldMenu=GetCurrentKeyBoardFocus,Menu
+    local oldMode,oldShared=GamepadMode,GamepadSharedUtility
     local owner,driver,chosen,plate,listener
     local mapped,held,invites,tells={},{},{},{}
     local writes,clears,refreshes=0,0,0
@@ -1990,7 +1992,29 @@ do
         function btn:IsEnabled()return not self.disabled end
         return btn
     end
-    local refreshButton=button('RefreshButton');button('SendMessageButton');button('GroupInviteButton')
+    local refreshButton=button('RefreshButton');local send=button('SendMessageButton');button('GroupInviteButton')
+    function send:HookScript(event,fn)assert(event=='OnClick');self.after=fn end
+    local chat,box=widget(),widget()
+    box.chatFrame=chat
+    function box:GetChatType()return 'WHISPER' end
+    function box:GetTellTarget()return self.tell end
+    local function getEdit()return focus and box end
+    local manager={isUIFocused=true,shownFrames={parent,chat},gamepadBindings={name='FrameControlsManagerBindings_7'}}
+    function manager:GetActiveFrame()return focus and chat or parent end
+    GamepadMode={FrameControlsManager=manager}
+    local active={}
+    GamepadSharedUtility={InputBindingManager={activeBindings=active}}
+    local function paging(key)
+        local id='InputFunctionBindingButton_'..key
+        local b=widget(id);b.key=key
+        function b:GetName()return id end
+        active[key]={isActive=true,set={name=manager.gamepadBindings.name}}
+        return b
+    end
+    local prev,nextPanel=paging('PADLTRIGGER'),paging('PADRTRIGGER')
+    local unsafe=0
+    local function forbidden()unsafe=unsafe+1;error('addon must not open/close/focus native UI from Lua')end
+    send.Click,box.ClearFocus,box.SetFocus,manager.FocusFrame,chat.ClearGamepadFocus=forbidden,forbidden,forbidden,forbidden,forbidden
     parent.selectedTab=2;LFGParentFrame,LFGBrowseFrame=parent,browser
     C_LFGList={GetSearchResultInfo=function(id)return results[id] end,
         Search=function()error('addon must bind the native refresh button instead of calling Search')end}
@@ -2004,13 +2028,28 @@ do
     local function disabled()assert(not next(mapped) and not plate.shown)end
     local function key(k,down)
         local binding=assert(mapped[k],k)
+        held[base+({PAD3=2,PAD4=3,PAD2=1})[k]]=down
         if binding==owner then owner.scripts.OnClick(owner,'LeftButton',down)
+        elseif binding==send then
+            if not down and send:IsEnabled() then
+                box.tell=results[chosen].leaderName;focus=true;tells[#tells+1]=box.tell
+                send.after(send,'LeftButton')
+            end
+        elseif binding==prev or binding==nextPanel then
+            if down then
+                assert(focus and manager.shownFrames[binding==prev and 1 or 2]==parent)
+                focus=false
+            end
         elseif not down then
             assert(binding==refreshButton)
             if refreshButton:IsEnabled() then refreshes=refreshes+1;browser.searching=true;selectID(nil) end
         end
     end
-    local function click(k)key(k,true);if mapped[k] then key(k,false)end end
+    local function click(k)
+        local old=mapped[k];key(k,true)
+        if mapped[k]==old then key(k,false) else held[base+({PAD3=2,PAD4=3,PAD2=1})[k]]=false end
+        tick()
+    end
     C_GamePad={ButtonBindingToIndex=function(k)return ({PAD3=2,PAD4=3})[k]end,
         GetDeviceMappedState=function()return {labelStyle=style,buttons=held}end}
     InputDeviceIconSetManager={GetActiveInputDeviceIconSet=function()return style end}
@@ -2022,22 +2061,25 @@ do
     end
     function SetOverrideBindingClick(f,priority,k,target,mouse)
         assert(not combat and f==owner and priority and not mapped[k] and mouse=='LeftButton')
-        assert(k=='PAD3' or k=='PAD4');assert(_G[target]==owner or _G[target]==refreshButton)
+        if k=='PAD2' then assert(_G[target]==prev or _G[target]==nextPanel);assert(not next(mapped))
+        else
+            assert(k=='PAD3' or k=='PAD4');assert(_G[target]==owner or _G[target]==send or _G[target]==refreshButton)
+        end
         if fail and next(mapped) then error('Y unavailable') end
         mapped[k]=_G[target];writes=writes+1
     end
     function ClearOverrideBindings(f)assert(not combat and f==owner);mapped={};clears=clears+1 end
     function GetCurrentKeyBoardFocus()return focus and {} or nil end
     Menu={GetManager=function()return {IsAnyMenuOpen=function()return menu end}end}
-    ChatFrameUtil={SendTell=function(who,...)assert(select('#',...)==0);tells[#tells+1]=who;focus=true end}
+    ChatFrameUtil={SendTell=forbidden,OpenChat=forbidden,DeactivateChat=forbidden}
     C_PartyInfo={InviteUnit=function(who)invites[#invites+1]=who end,CanInvite=function()return can end,
         IsPartyFull=function()return full end}
     local first=#frames+1
-    assert(loadfile('Browse.lua'))(addonName,{})
+    assert(loadfile('Browse.lua'))(addonName,{GetActiveEditBox=getEdit})
     listener,plate=frames[first],frames[first+1];disabled()
     local hint=plate.labels[2]
     local function expect(x,y,action)
-        assert(plate.shown and mapped[x]==owner and mapped[y]==refreshButton)
+        assert(plate.shown and mapped[x]==(results[chosen].numMembers==1 and owner or send) and mapped[y]==refreshButton and not mapped.PAD2)
         local text=hint:GetText()
         assert(text:find(style..'-'..x..':20:20|a '..action,1,true) and text:find(style..'-'..y..':20:20|a 重新搜索',1,true),text)
     end
@@ -2048,10 +2090,24 @@ do
     selectID(10);expect('PAD3','PAD4','邀请玩家')
     local before=writes;tick();tick();assert(writes==before)
     key('PAD3',true);key('PAD3',true);assert(#invites==1 and invites[1]=='雾凇 山月')
-    selectID(21);key('PAD3',true);assert(#tells==0);key('PAD3',false)
-    expect('PAD3','PAD4','密语队长');click('PAD3');disabled()
+    selectID(21);disabled();assert(#tells==0);held[base+2]=false;tick()
+    expect('PAD3','PAD4','密语队长');click('PAD3')
+    assert(not plate.shown and not mapped.PAD3 and not mapped.PAD4 and mapped.PAD2==prev)
     assert(#tells==1 and tells[1]=='晚风 白露' and #invites==1)
-    focus=false;tick();expect('PAD3','PAD4','密语队长')
+    click('PAD2');assert(not focus and parent.shown and browser.shown and chosen==21 and not mapped.PAD2)
+    expect('PAD3','PAD4','密语队长')
+    manager.shownFrames={chat,parent};click('PAD3');assert(mapped.PAD2==nextPanel);click('PAD2')
+    assert(not focus and parent.shown and chosen==21 and unsafe==0)
+    manager.shownFrames={parent,chat};click('PAD3');box.tell='无关 玩家';tick();disabled();focus=false;tick()
+    manager.shownFrames={parent,widget(),chat};click('PAD3');disabled();focus=false;tick()
+    manager.shownFrames={parent,chat};active.PADLTRIGGER.set.name='other';click('PAD3');disabled();focus=false;tick()
+    active.PADLTRIGGER.set.name=manager.gamepadBindings.name
+    focus=true;box.tell=results[21].leaderName;tick();disabled();focus=false;tick() -- unrelated chat
+    click('PAD3');assert(mapped.PAD2==prev);menu=true;tick();disabled();menu=false;focus=false;tick()
+    click('PAD3');combat=true;driver(owner,'combat');event('PLAYER_REGEN_DISABLED');disabled()
+    focus=false;combat=false;event('PLAYER_REGEN_ENABLED');expect('PAD3','PAD4','密语队长')
+    click('PAD3');browser:Hide();disabled();focus=false;browser:Show();expect('PAD3','PAD4','密语队长')
+    assert(unsafe==0);print('PASS: X uses native whisper and B returns to adjacent finder both ways, with no direct chat, close or focus calls')
     style='Shapes';event('GAME_PAD_ACTIVE_CHANGED',true);expect('PAD3','PAD4','密语队长')
     click('PAD4');disabled();assert(refreshes==1 and not listener.scripts.OnUpdate)
     browser.searching=false;selectID(10);style='Reverse';event('GAME_PAD_CONFIGS_CHANGED')
@@ -2060,12 +2116,13 @@ do
     print('PASS: finder X invokes solo invite or opens one leader whisper, Y routes to native search; Letters, Shapes, Reverse and held buttons')
 
     browser.searching=false;style='Letters';selectID(10)
-    chosen=21;click('PAD3');assert(#invites==2 and #tells==1);expect('PAD3','PAD4','密语队长')
-    results[21].numMembers=1;click('PAD3');assert(#invites==2 and #tells==1);expect('PAD3','PAD4','邀请玩家')
+    local numTells=#tells
+    chosen=21;click('PAD3');assert(#invites==2 and #tells==numTells);expect('PAD3','PAD4','密语队长')
+    results[21].numMembers=1;event('LFG_LIST_SEARCH_RESULT_UPDATED',21);assert(#invites==2 and #tells==numTells);expect('PAD3','PAD4','邀请玩家')
     results[21].leaderName='不同 玩家';click('PAD3');assert(#invites==2 and plate.labels[1].text=='不同 玩家')
     can=false;click('PAD3');can=true;full=true;click('PAD3');full=false
     browser.GroupInviteButton.disabled=true;click('PAD3');browser.GroupInviteButton.disabled=false
-    assert(#invites==2 and #tells==1)
+    assert(#invites==2 and #tells==numTells and unsafe==0)
     results[21].isDelisted=true;click('PAD3');disabled();assert(#invites==2)
     selectID(10);menu=true;tick();disabled();menu=false;tick();expect('PAD3','PAD4','邀请玩家')
     parent.selectedTab=1;browser:Hide();disabled();owner.scripts.OnClick(owner,'LeftButton',true);assert(#invites==2)
@@ -2081,5 +2138,6 @@ do
     SetOverrideBindingClick,ClearOverrideBindings,RegisterStateDriver=oldSet,oldClear,oldDriver
     InputDeviceIconSetManager,InputIconTextureSetUtility=oldIcons,oldUtil
     GetCurrentKeyBoardFocus,Menu=oldFocus,oldMenu
+    GamepadMode,GamepadSharedUtility=oldMode,oldShared
     print('PASS: finder stale identity/type, native permissions, combat, menus, tab switches, rollback and queued-input cleanup')
 end

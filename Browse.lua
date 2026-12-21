@@ -1049,12 +1049,46 @@ do
         local x, y = query(gp.ButtonBindingToIndex, left), query(gp.ButtonBindingToIndex, top)
         return (x and x >= 0 and buttons[x + base]) or (y and y >= 0 and buttons[y + base])
     end
-    local function blocked()
+    local function suspended()
         local db = addon.db
         return (InCombatLockdown and InCombatLockdown()) or addon.preview or B.Active()
             or (db and (db.diagnosticVisualOnly or db.diagnosticNoCommands))
-            or B.MenuOpen() or query(GetCurrentKeyBoardFocus) or query(addon.GetActiveEditBox)
-            or (GameMenuFrame and GameMenuFrame:IsVisible())
+            or B.MenuOpen() or (GameMenuFrame and GameMenuFrame:IsVisible())
+    end
+    local function blocked()
+        return suspended() or query(GetCurrentKeyBoardFocus) or query(addon.GetActiveEditBox)
+    end
+
+    -- On Forever, SmartNavigation:AttemptClose can clear chat focus and then
+    -- click the newly focused panel's CloseButton in the same press. Only for
+    -- the native finder whisper, use the game's adjacent-panel action instead.
+    -- Never call a focus/close handler or modify the native binding stack.
+    local function returnButton(box, parent, row)
+        if not row or row.solo or suspended() or not parent:IsVisible() then return end
+        if box ~= addon.GetActiveEditBox() or box:GetChatType() ~= "WHISPER"
+            or public(box:GetTellTarget()) ~= row.who then return end
+        local chat = box.chatFrame
+        local manager = GamepadMode and GamepadMode.FrameControlsManager
+        if not manager or not manager.isUIFocused or not chat or manager:GetActiveFrame() ~= chat
+            or chat.disableFrameFocusPagingWhenFocused then return end
+        local frames = manager.shownFrames
+        local key
+        for i, frame in ipairs(frames) do
+            if frame == chat then
+                if frames[i-1] == parent then key = GAMEPAD_TRIGGER_LEFT or "PADLTRIGGER"
+                elseif frames[i+1] == parent then key = GAMEPAD_TRIGGER_RIGHT or "PADRTRIGGER" end
+                break
+            end
+        end
+        if not key then return end
+        -- The client reuses these buttons. Refuse a trigger owned by a menu,
+        -- action bar or any other binding set, even if its name is the same.
+        local stack = GamepadSharedUtility and GamepadSharedUtility.InputBindingManager
+        local active = stack and stack.activeBindings[key]
+        if not active or not active.isActive or not active.set or active.set.name ~= manager.gamepadBindings.name then return end
+        local target = "InputFunctionBindingButton_" .. key
+        local button = _G[target]
+        if button and button.key == key and button:GetName() == target then return target end
     end
 
     local function attach()
@@ -1063,12 +1097,13 @@ do
         listener:UnregisterEvent("ADDON_LOADED")
         local plate, label, hint = makeNameplate(browser, parent)
         local resultID, current, owner, bound, held, failed, rendered
+        local returnBox, backTarget
         local refresh, sync
         local function release()
-            held = false
-            if not bound or (InCombatLockdown and InCombatLockdown()) then return end
+            held, returnBox = false, nil
+            if not (bound or backTarget) or (InCombatLockdown and InCombatLockdown()) then return end
             local ok, cleared = pcall(ClearOverrideBindings, owner)
-            if ok and cleared ~= false then bound = nil end
+            if ok and cleared ~= false then bound, backTarget = nil, nil end
         end
         local function hide()
             release()
@@ -1077,41 +1112,45 @@ do
             label:SetText(""); hint:SetText("")
         end
 
-        -- Only a physical down edge can contact someone. Recheck both the
-        -- identity and the action: a solo listing may have become a group.
-        local function onFace(_, button, down)
+        -- Only solo invitations use an addon click handler. Never open chat
+        -- from addon Lua: it contaminates the native gamepad focus transition.
+        local function onInvite(_, button, down)
             if button ~= "LeftButton" then return end
             if not down then held = false; return end
-            if held or not bound or not current or not plate:IsVisible() or blocked() then return end
+            if held or not bound or not current or not current.solo or not plate:IsVisible() or blocked() then return end
             held = true
             local id = query(selectedResult, browser, parent)
             local live = id and query(listing, id)
-            if not live or id ~= current.id or live.who ~= current.who or live.solo ~= current.solo
+            if not live or not live.solo or id ~= current.id or live.who ~= current.who
                 or inputStyle() ~= bound then refresh(); return end
-            local target = browser[live.solo and "GroupInviteButton" or "SendMessageButton"]
+            local target = browser.GroupInviteButton
             if not target or not target:IsEnabled() then
-                actionError(live.solo and "当前无法邀请玩家" or "当前无法发起密语"); return
+                actionError("当前无法邀请玩家"); return
             end
-            local action
-            if live.solo then
-                local party = C_PartyInfo
-                if party and (query(party.IsPartyFull) or (party.CanInvite and not query(party.CanInvite))) then
-                    actionError("队伍已满或没有邀请权限"); return
-                end
-                action = party and party.InviteUnit
-            else
-                action = ChatFrameUtil and ChatFrameUtil.SendTell
+            local party = C_PartyInfo
+            if party and (query(party.IsPartyFull) or (party.CanInvite and not query(party.CanInvite))) then
+                actionError("队伍已满或没有邀请权限"); return
             end
-            local ok, done = pcall(action, live.who)
-            if not ok or done == false then actionError(live.solo and "邀请失败" or "无法发起密语") end
+            local ok, done = pcall(party and party.InviteUnit, live.who)
+            if not ok or done == false then actionError("邀请失败") end
             sync()
+        end
+        local function afterWhisper(_, button)
+            if button ~= "LeftButton" or not bound or not current or current.solo then return end
+            local box = query(addon.GetActiveEditBox)
+            local target = box and query(returnButton, box, parent, current)
+            hide()
+            if not target or bound or (InCombatLockdown and InCombatLockdown()) then return end
+            returnBox, backTarget = box, target
+            local ok, set = pcall(SetOverrideBindingClick, owner, true, GAMEPAD_FACE_RIGHT or "PAD2", target, "LeftButton")
+            if not ok or set == false then release() end
         end
         local function bind(style)
             if not owner then
                 owner = CreateFrame("Button", padName, UIParent, "SecureHandlerStateTemplate")
                 owner:EnableMouse(false)
                 owner:RegisterForClicks("AnyDown", "AnyUp")
-                owner:SetScript("OnClick", onFace)
+                owner:SetScript("OnClick", onInvite)
                 owner:SetAttribute("_onstate-combat", [[
                     if newstate == "combat" then self:ClearBindings() end
                 ]])
@@ -1120,8 +1159,14 @@ do
             local x, y = faceKeys(style)
             local refreshName = browser.RefreshButton:GetName()
             if not refreshName or _G[refreshName] ~= browser.RefreshButton then return false end
+            local xTarget = padName
+            if not current.solo then
+                local send = browser.SendMessageButton
+                xTarget = send and send:GetName()
+                if not xTarget or _G[xTarget] ~= send or not send:IsEnabled() then return false end
+            end
             bound = style -- release must unwind a partially installed pair
-            if SetOverrideBindingClick(owner, true, x, padName, "LeftButton") == false then return false end
+            if SetOverrideBindingClick(owner, true, x, xTarget, "LeftButton") == false then return false end
             -- Native refresh preserves category/activities and owns the protected search.
             if SetOverrideBindingClick(owner, true, y, refreshName, "LeftButton") == false then return false end
             return true
@@ -1129,15 +1174,21 @@ do
         local elapsed = 0
         local function tick(_, dt)
             elapsed = elapsed + dt
-            if elapsed >= .08 then elapsed = 0; sync() end
+            if returnBox or elapsed >= .08 then elapsed = 0; sync() end
         end
         sync = function()
+            if backTarget then
+                if returnBox and query(returnButton, returnBox, parent, current) == backTarget then return end
+                release()
+                if backTarget then return end
+            end
             if not current or blocked() or not browser:IsVisible() or not parent:IsVisible() then
                 if bound or plate:IsShown() then hide() end
                 return
             end
             local style = inputStyle()
-            if bound and bound ~= style then hide() end
+            if bound and (bound ~= style or not rendered or rendered.id ~= current.id
+                or rendered.solo ~= current.solo or rendered.who ~= current.who) then hide() end
             if not bound and not failed and browser.RefreshButton and SetOverrideBindingClick
                 and ClearOverrideBindings and RegisterStateDriver then
                 if faceHeld() then return end
@@ -1176,6 +1227,7 @@ do
             sync()
         end
         hooksecurefunc(browser, "UpdateButtonState", refresh)
+        if browser.SendMessageButton then browser.SendMessageButton:HookScript("OnClick", afterWhisper) end
         browser:HookScript("OnShow", refresh)
         browser:HookScript("OnHide", close)
         for _, event in ipairs({"LFG_LIST_SEARCH_RESULT_UPDATED", "PLAYER_REGEN_DISABLED",
