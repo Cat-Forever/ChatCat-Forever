@@ -966,35 +966,32 @@ end
 -- selection; pooled scroll rows and the gamepad hover target are not stable.
 do
     local listener = CreateFrame("Frame")
+    local padName = addonName .. "GroupBrowserPad"
+    local left, top = GAMEPAD_FACE_LEFT or "PAD3", GAMEPAD_FACE_TOP or "PAD4"
 
     local function makeNameplate(browser, parent)
         local plate = CreateFrame("Frame", nil, browser)
         plate:Hide()
         plate:EnableMouse(false)
-        plate:SetSize(360, 48)
+        plate:SetSize(384, 64)
         plate:SetPoint("TOP", parent, "BOTTOM", 0, -6)
         plate:SetClampedToScreen(true)
-
         local bg = plate:CreateTexture(nil, "BACKGROUND")
         bg:SetTexture(hudSheet)
         bg:SetTexCoord(0, .75, 0, 1)
         bg:SetAllPoints(plate)
-        -- Cover the two-line HUD's divider with a clean strip of the same art.
-        local fill = plate:CreateTexture(nil, "BORDER")
-        fill:SetTexture(hudSheet)
-        fill:SetTexCoord(80/1024, 688/1024, 45/128, 55/128)
-        fill:SetVertexColor(.93, .93, .94)
-        fill:SetSize(285, 8)
-        fill:SetPoint("CENTER")
-
-        local label = plate:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-        label:SetPoint("CENTER")
-        label:SetSize(284, 28)
-        label:SetJustifyH("CENTER")
-        label:SetWordWrap(false)
+        local function line(font, y)
+            local text = plate:CreateFontString(nil, "OVERLAY", font)
+            text:SetPoint("CENTER", plate, "CENTER", 0, y)
+            text:SetSize(310, 22)
+            text:SetJustifyH("CENTER")
+            text:SetWordWrap(false)
+            text:SetShadowOffset(1, -1)
+            return text
+        end
+        local label = line("GameFontNormalLarge", 11)
         label:SetTextColor(1, .83, .46)
-        label:SetShadowOffset(1, -1)
-        return plate, label
+        return plate, label, line("GameFontHighlightSmall", -11)
     end
 
     local function selectedResult(browser, parent)
@@ -1007,49 +1004,191 @@ do
         if type(id) == "number" and id > 0 then return id end
     end
 
-    local function playerName(id)
+    local function listing(id)
         if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then return end
         local info = public(C_LFGList.GetSearchResultInfo(id))
         if not info or info.isDelisted or info.hasSelf or info.censored then return end
         if info.searchResultID and info.searchResultID ~= id then return end
-        -- leaderName is the native Name column for both single players and groups.
-        -- The listing's 'name' field is a title, never a player name.
-        local who = name(info.leaderName)
-        if who and who:find("%S") then return who end
+        -- The listing title is not a player. Use the same name and member
+        -- count as the client's Name column and Invite button.
+        local who, count = name(info.leaderName), public(info.numMembers)
+        if who and who:find("%S") and type(count) == "number" and count >= 1 then
+            return {id=id, who=who, solo=count == 1}
+        end
+    end
+
+    local function inputStyle()
+        local manager = InputDeviceIconSetManager
+        local style = query(manager and manager.GetActiveInputDeviceIconSet, manager)
+        if style and style ~= "Generic" then return style end
+        local gp = C_GamePad
+        local state = query(gp and gp.GetDeviceMappedState, query(gp and gp.GetActiveDeviceID))
+        return state and public(state.labelStyle) or "Generic"
+    end
+    local function faceKeys(style)
+        -- Reverse uses the Switch layout: X above, Y to the left.
+        if style == "Reverse" then return top, left end
+        return left, top
+    end
+    local function glyph(key, style, fallback)
+        local manager = InputDeviceIconSetManager
+        local icons = InputIconTextureSetUtility
+        if query(manager and manager.GetActiveInputDeviceIconSet, manager) == style then
+            local atlas = query(icons and icons.GetNormalActiveInputIconButtonTexture, key)
+            if type(atlas) == "string" and atlas ~= "" then return "|A:" .. atlas .. ":20:20|a" end
+        end
+        if style == "Shapes" then fallback = key == left and "□" or "△" end
+        return "|cffffd477" .. fallback .. "|r"
+    end
+    local function faceHeld()
+        local gp = C_GamePad
+        local state = query(gp and gp.GetDeviceMappedState)
+        local buttons = state and public(state.buttons)
+        if not buttons then return false end
+        local base = buttons[0] ~= nil and 0 or 1
+        local x, y = query(gp.ButtonBindingToIndex, left), query(gp.ButtonBindingToIndex, top)
+        return (x and x >= 0 and buttons[x + base]) or (y and y >= 0 and buttons[y + base])
+    end
+    local function blocked()
+        local db = addon.db
+        return (InCombatLockdown and InCombatLockdown()) or addon.preview or B.Active()
+            or (db and (db.diagnosticVisualOnly or db.diagnosticNoCommands))
+            or B.MenuOpen() or query(GetCurrentKeyBoardFocus) or query(addon.GetActiveEditBox)
+            or (GameMenuFrame and GameMenuFrame:IsVisible())
     end
 
     local function attach()
         local browser, parent = LFGBrowseFrame, LFGParentFrame
         if not browser or not parent or not browser.selectionBehavior or not browser.UpdateButtonState then return end
         listener:UnregisterEvent("ADDON_LOADED")
-        local plate, label = makeNameplate(browser, parent)
-        local resultID
-        local function refresh()
-            resultID = query(selectedResult, browser, parent)
-            local who = resultID and query(playerName, resultID)
-            if who then
-                if label:GetText() ~= who then label:SetText(who) end
-                if not plate:IsShown() then plate:Show() end
-            elseif plate:IsShown() then
-                plate:Hide()
-                label:SetText("")
-            end
+        local plate, label, hint = makeNameplate(browser, parent)
+        local resultID, current, owner, bound, held, failed, rendered
+        local refresh, sync
+        local function release()
+            held = false
+            if not bound or (InCombatLockdown and InCombatLockdown()) then return end
+            local ok, cleared = pcall(ClearOverrideBindings, owner)
+            if ok and cleared ~= false then bound = nil end
+        end
+        local function hide()
+            release()
+            rendered = nil
+            if plate:IsShown() then plate:Hide() end
+            label:SetText(""); hint:SetText("")
         end
 
-        -- Blizzard updates the action buttons after both selection changes
-        -- and provider resets. No row hooks, per-frame scans or key overrides.
+        -- Only a physical down edge can contact someone. Recheck both the
+        -- identity and the action: a solo listing may have become a group.
+        local function onFace(_, button, down)
+            if button ~= "LeftButton" then return end
+            if not down then held = false; return end
+            if held or not bound or not current or not plate:IsVisible() or blocked() then return end
+            held = true
+            local id = query(selectedResult, browser, parent)
+            local live = id and query(listing, id)
+            if not live or id ~= current.id or live.who ~= current.who or live.solo ~= current.solo
+                or inputStyle() ~= bound then refresh(); return end
+            local target = browser[live.solo and "GroupInviteButton" or "SendMessageButton"]
+            if not target or not target:IsEnabled() then
+                actionError(live.solo and "当前无法邀请玩家" or "当前无法发起密语"); return
+            end
+            local action
+            if live.solo then
+                local party = C_PartyInfo
+                if party and (query(party.IsPartyFull) or (party.CanInvite and not query(party.CanInvite))) then
+                    actionError("队伍已满或没有邀请权限"); return
+                end
+                action = party and party.InviteUnit
+            else
+                action = ChatFrameUtil and ChatFrameUtil.SendTell
+            end
+            local ok, done = pcall(action, live.who)
+            if not ok or done == false then actionError(live.solo and "邀请失败" or "无法发起密语") end
+            sync()
+        end
+        local function bind(style)
+            if not owner then
+                owner = CreateFrame("Button", padName, UIParent, "SecureHandlerStateTemplate")
+                owner:EnableMouse(false)
+                owner:RegisterForClicks("AnyDown", "AnyUp")
+                owner:SetScript("OnClick", onFace)
+                owner:SetAttribute("_onstate-combat", [[
+                    if newstate == "combat" then self:ClearBindings() end
+                ]])
+                RegisterStateDriver(owner, "combat", "[combat] combat; idle")
+            end
+            local x, y = faceKeys(style)
+            local refreshName = browser.RefreshButton:GetName()
+            if not refreshName or _G[refreshName] ~= browser.RefreshButton then return false end
+            bound = style -- release must unwind a partially installed pair
+            if SetOverrideBindingClick(owner, true, x, padName, "LeftButton") == false then return false end
+            -- Native refresh preserves category/activities and owns the protected search.
+            if SetOverrideBindingClick(owner, true, y, refreshName, "LeftButton") == false then return false end
+            return true
+        end
+        local elapsed = 0
+        local function tick(_, dt)
+            elapsed = elapsed + dt
+            if elapsed >= .08 then elapsed = 0; sync() end
+        end
+        sync = function()
+            if not current or blocked() or not browser:IsVisible() or not parent:IsVisible() then
+                if bound or plate:IsShown() then hide() end
+                return
+            end
+            local style = inputStyle()
+            if bound and bound ~= style then hide() end
+            if not bound and not failed and browser.RefreshButton and SetOverrideBindingClick
+                and ClearOverrideBindings and RegisterStateDriver then
+                if faceHeld() then return end
+                local ok, installed = pcall(bind, style)
+                if not ok or not installed then failed = true; release() end
+            end
+            if rendered == current then return end
+            rendered = current
+            if label:GetText() ~= current.who then label:SetText(current.who) end
+            local text = current.solo and "个人" or "队长"
+            if bound then
+                local x, y = faceKeys(style)
+                text = glyph(x, style, "X") .. (current.solo and " 邀请玩家" or " 密语队长")
+                    .. "      " .. glyph(y, style, "Y") .. " 重新搜索"
+            end
+            if hint:GetText() ~= text then hint:SetText(text) end
+            if not plate:IsShown() then plate:Show() end
+        end
+        local function close()
+            resultID, current, failed = nil, nil, nil
+            listener:SetScript("OnUpdate", nil)
+            hide()
+        end
+        refresh = function()
+            resultID = query(selectedResult, browser, parent)
+            current = resultID and query(listing, resultID)
+            if not current then
+                listener:SetScript("OnUpdate", nil)
+                failed = nil
+                hide()
+                return
+            end
+            -- Only watch focus / controller changes while a listing is selected.
+            -- Never poll the scroll tree or perform an action from OnUpdate.
+            listener:SetScript("OnUpdate", tick)
+            sync()
+        end
         hooksecurefunc(browser, "UpdateButtonState", refresh)
         browser:HookScript("OnShow", refresh)
-        browser:HookScript("OnHide", function()
-            resultID = nil
-            plate:Hide()
-            label:SetText("")
-        end)
-        listener:RegisterEvent("LFG_LIST_SEARCH_RESULT_UPDATED")
-        listener:RegisterEvent("PLAYER_REGEN_DISABLED")
-        listener:RegisterEvent("PLAYER_REGEN_ENABLED")
+        browser:HookScript("OnHide", close)
+        for _, event in ipairs({"LFG_LIST_SEARCH_RESULT_UPDATED", "PLAYER_REGEN_DISABLED",
+            "PLAYER_REGEN_ENABLED", "PLAYER_LEAVING_WORLD", "GAME_PAD_ACTIVE_CHANGED",
+            "GAME_PAD_CONFIGS_CHANGED", "GAME_PAD_CONNECTED", "GAME_PAD_DISCONNECTED"}) do
+            listener:RegisterEvent(event)
+        end
         listener:SetScript("OnEvent", function(_, event, id)
-            if resultID and (event ~= "LFG_LIST_SEARCH_RESULT_UPDATED" or public(id) == resultID) then refresh() end
+            if event == "PLAYER_LEAVING_WORLD" then close(); return end
+            if event == "PLAYER_REGEN_ENABLED" then release() end
+            if event == "LFG_LIST_SEARCH_RESULT_UPDATED" and (not resultID or public(id) ~= resultID) then return end
+            if event:find("^GAME_PAD_") then failed = nil end
+            refresh()
         end)
         refresh()
     end

@@ -1967,3 +1967,119 @@ do
     hooksecurefunc,C_ChatInfo,LFGPARENT_BROWSING_TAB_INDEX=oldHook,oldChat,oldTab
     print('PASS: Group Browser nameplate follows selected solo/leader, tab and window visibility, delayed names, delisting and protected data without input bindings')
 end
+
+-- .41: the finder owns its own pair, independently of the wheel and its D-pad.
+do
+    local parent,browser=widget(),widget()
+    local oldParent,oldBrowser,oldApi=LFGParentFrame,LFGBrowseFrame,C_LFGList
+    local oldHook,oldChat,oldParty,oldGP=hooksecurefunc,ChatFrameUtil,C_PartyInfo,C_GamePad
+    local oldSet,oldClear,oldDriver=SetOverrideBindingClick,ClearOverrideBindings,RegisterStateDriver
+    local oldIcons,oldUtil=InputDeviceIconSetManager,InputIconTextureSetUtility
+    local oldFocus,oldMenu=GetCurrentKeyBoardFocus,Menu
+    local owner,driver,chosen,plate,listener
+    local mapped,held,invites,tells={},{},{},{}
+    local writes,clears,refreshes=0,0,0
+    local style,base,focus,menu,fail,full,can='Letters',1,false,false,false,false,true
+    local results={
+        [10]={searchResultID=10,leaderName='雾凇 山月',numMembers=1},
+        [21]={searchResultID=21,leaderName='晚风 白露',numMembers=3},
+    }
+    local function button(key)
+        local btn=widget('LFGBrowseFrame'..key);browser[key]=btn
+        function btn:GetName()return 'LFGBrowseFrame'..key end
+        function btn:IsEnabled()return not self.disabled end
+        return btn
+    end
+    local refreshButton=button('RefreshButton');button('SendMessageButton');button('GroupInviteButton')
+    parent.selectedTab=2;LFGParentFrame,LFGBrowseFrame=parent,browser
+    C_LFGList={GetSearchResultInfo=function(id)return results[id] end,
+        Search=function()error('addon must bind the native refresh button instead of calling Search')end}
+    function browser:HookScript(key,fn) self:SetScript(key,fn) end
+    function browser:UpdateButtonState() end
+    function hooksecurefunc(obj,key,fn)assert(obj==browser);obj[key]=fn end
+    browser.selectionBehavior={GetSelectedElementData=function()return chosen and {{data={resultID=chosen}}} or {} end}
+    local function selectID(id)chosen=id;browser:UpdateButtonState()end
+    local function event(e,arg)assert(listener.events[e]);listener.scripts.OnEvent(listener,e,arg)end
+    local function tick()if listener.scripts.OnUpdate then listener.scripts.OnUpdate(listener,.1) end end
+    local function disabled()assert(not next(mapped) and not plate.shown)end
+    local function key(k,down)
+        local binding=assert(mapped[k],k)
+        if binding==owner then owner.scripts.OnClick(owner,'LeftButton',down)
+        elseif not down then
+            assert(binding==refreshButton)
+            if refreshButton:IsEnabled() then refreshes=refreshes+1;browser.searching=true;selectID(nil) end
+        end
+    end
+    local function click(k)key(k,true);if mapped[k] then key(k,false)end end
+    C_GamePad={ButtonBindingToIndex=function(k)return ({PAD3=2,PAD4=3})[k]end,
+        GetDeviceMappedState=function()return {labelStyle=style,buttons=held}end}
+    InputDeviceIconSetManager={GetActiveInputDeviceIconSet=function()return style end}
+    InputIconTextureSetUtility={GetNormalActiveInputIconButtonTexture=function(k)return style..'-'..k end}
+    function RegisterStateDriver(f,state,values)
+        assert(not owner and f==_G.ChatCatGroupBrowserPad and state=='combat' and values=='[combat] combat; idle')
+        owner=f;driver=assert(loadstring('return function(self,newstate) '..f['_onstate-combat']..' end'))()
+        function f:ClearBindings()assert(combat);mapped={} end
+    end
+    function SetOverrideBindingClick(f,priority,k,target,mouse)
+        assert(not combat and f==owner and priority and not mapped[k] and mouse=='LeftButton')
+        assert(k=='PAD3' or k=='PAD4');assert(_G[target]==owner or _G[target]==refreshButton)
+        if fail and next(mapped) then error('Y unavailable') end
+        mapped[k]=_G[target];writes=writes+1
+    end
+    function ClearOverrideBindings(f)assert(not combat and f==owner);mapped={};clears=clears+1 end
+    function GetCurrentKeyBoardFocus()return focus and {} or nil end
+    Menu={GetManager=function()return {IsAnyMenuOpen=function()return menu end}end}
+    ChatFrameUtil={SendTell=function(who,...)assert(select('#',...)==0);tells[#tells+1]=who;focus=true end}
+    C_PartyInfo={InviteUnit=function(who)invites[#invites+1]=who end,CanInvite=function()return can end,
+        IsPartyFull=function()return full end}
+    local first=#frames+1
+    assert(loadfile('Browse.lua'))(addonName,{})
+    listener,plate=frames[first],frames[first+1];disabled()
+    local hint=plate.labels[2]
+    local function expect(x,y,action)
+        assert(plate.shown and mapped[x]==owner and mapped[y]==refreshButton)
+        local text=hint:GetText()
+        assert(text:find(style..'-'..x..':20:20|a '..action,1,true) and text:find(style..'-'..y..':20:20|a 重新搜索',1,true),text)
+    end
+    for _,b in ipairs({0,1})do
+        base=b;held={[base]=false,[base+2]=true};selectID(10);disabled()
+        held[base+2]=false;tick();expect('PAD3','PAD4','邀请玩家');selectID(nil);disabled()
+    end
+    selectID(10);expect('PAD3','PAD4','邀请玩家')
+    local before=writes;tick();tick();assert(writes==before)
+    key('PAD3',true);key('PAD3',true);assert(#invites==1 and invites[1]=='雾凇 山月')
+    selectID(21);key('PAD3',true);assert(#tells==0);key('PAD3',false)
+    expect('PAD3','PAD4','密语队长');click('PAD3');disabled()
+    assert(#tells==1 and tells[1]=='晚风 白露' and #invites==1)
+    focus=false;tick();expect('PAD3','PAD4','密语队长')
+    style='Shapes';event('GAME_PAD_ACTIVE_CHANGED',true);expect('PAD3','PAD4','密语队长')
+    click('PAD4');disabled();assert(refreshes==1 and not listener.scripts.OnUpdate)
+    browser.searching=false;selectID(10);style='Reverse';event('GAME_PAD_CONFIGS_CHANGED')
+    expect('PAD4','PAD3','邀请玩家');click('PAD4');assert(#invites==2)
+    click('PAD3');disabled();assert(refreshes==2)
+    print('PASS: finder X invokes solo invite or opens one leader whisper, Y routes to native search; Letters, Shapes, Reverse and held buttons')
+
+    browser.searching=false;style='Letters';selectID(10)
+    chosen=21;click('PAD3');assert(#invites==2 and #tells==1);expect('PAD3','PAD4','密语队长')
+    results[21].numMembers=1;click('PAD3');assert(#invites==2 and #tells==1);expect('PAD3','PAD4','邀请玩家')
+    results[21].leaderName='不同 玩家';click('PAD3');assert(#invites==2 and plate.labels[1].text=='不同 玩家')
+    can=false;click('PAD3');can=true;full=true;click('PAD3');full=false
+    browser.GroupInviteButton.disabled=true;click('PAD3');browser.GroupInviteButton.disabled=false
+    assert(#invites==2 and #tells==1)
+    results[21].isDelisted=true;click('PAD3');disabled();assert(#invites==2)
+    selectID(10);menu=true;tick();disabled();menu=false;tick();expect('PAD3','PAD4','邀请玩家')
+    parent.selectedTab=1;browser:Hide();disabled();owner.scripts.OnClick(owner,'LeftButton',true);assert(#invites==2)
+    parent.selectedTab=2;browser:Show();expect('PAD3','PAD4','邀请玩家')
+    combat=true;driver(owner,'combat');event('PLAYER_REGEN_DISABLED');disabled()
+    combat=false;event('PLAYER_REGEN_ENABLED');expect('PAD3','PAD4','邀请玩家')
+    selectID(nil);disabled();fail=true;selectID(10);assert(not next(mapped) and not hint:GetText():find('邀请玩家'))
+    before=writes;tick();tick();assert(writes==before)
+    fail=false;selectID(nil);selectID(10);expect('PAD3','PAD4','邀请玩家')
+    event('PLAYER_LEAVING_WORLD');disabled();assert(not next(padBinds) and not binding and clears>0)
+    LFGParentFrame,LFGBrowseFrame,C_LFGList=oldParent,oldBrowser,oldApi
+    hooksecurefunc,ChatFrameUtil,C_PartyInfo,C_GamePad=oldHook,oldChat,oldParty,oldGP
+    SetOverrideBindingClick,ClearOverrideBindings,RegisterStateDriver=oldSet,oldClear,oldDriver
+    InputDeviceIconSetManager,InputIconTextureSetUtility=oldIcons,oldUtil
+    GetCurrentKeyBoardFocus,Menu=oldFocus,oldMenu
+    print('PASS: finder stale identity/type, native permissions, combat, menus, tab switches, rollback and queued-input cleanup')
+end
