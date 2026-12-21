@@ -961,3 +961,102 @@ function B.Update(elapsed)
     refresh(v, move)
     return true
 end
+
+-- Forever's Group Browser is load-on-demand. Observe only the committed
+-- selection; pooled scroll rows and the gamepad hover target are not stable.
+do
+    local listener = CreateFrame("Frame")
+
+    local function makeNameplate(browser, parent)
+        local plate = CreateFrame("Frame", nil, browser)
+        plate:Hide()
+        plate:EnableMouse(false)
+        plate:SetSize(360, 48)
+        plate:SetPoint("TOP", parent, "BOTTOM", 0, -6)
+        plate:SetClampedToScreen(true)
+
+        local bg = plate:CreateTexture(nil, "BACKGROUND")
+        bg:SetTexture(hudSheet)
+        bg:SetTexCoord(0, .75, 0, 1)
+        bg:SetAllPoints(plate)
+        -- Cover the two-line HUD's divider with a clean strip of the same art.
+        local fill = plate:CreateTexture(nil, "BORDER")
+        fill:SetTexture(hudSheet)
+        fill:SetTexCoord(80/1024, 688/1024, 45/128, 55/128)
+        fill:SetVertexColor(.93, .93, .94)
+        fill:SetSize(285, 8)
+        fill:SetPoint("CENTER")
+
+        local label = plate:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        label:SetPoint("CENTER")
+        label:SetSize(284, 28)
+        label:SetJustifyH("CENTER")
+        label:SetWordWrap(false)
+        label:SetTextColor(1, .83, .46)
+        label:SetShadowOffset(1, -1)
+        return plate, label
+    end
+
+    local function selectedResult(browser, parent)
+        if not parent:IsVisible() or not browser:IsVisible()
+            or parent.selectedTab ~= (LFGPARENT_BROWSING_TAB_INDEX or 2)
+            or browser.searching or browser.searchFailed then return end
+        local selected = browser.selectionBehavior:GetSelectedElementData()
+        local data = selected[1] and selected[1].data
+        local id = data and not data.dividerType and public(data.resultID)
+        if type(id) == "number" and id > 0 then return id end
+    end
+
+    local function playerName(id)
+        if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then return end
+        local info = public(C_LFGList.GetSearchResultInfo(id))
+        if not info or info.isDelisted or info.hasSelf or info.censored then return end
+        if info.searchResultID and info.searchResultID ~= id then return end
+        -- leaderName is the native Name column for both single players and groups.
+        -- The listing's 'name' field is a title, never a player name.
+        local who = name(info.leaderName)
+        if who and who:find("%S") then return who end
+    end
+
+    local function attach()
+        local browser, parent = LFGBrowseFrame, LFGParentFrame
+        if not browser or not parent or not browser.selectionBehavior or not browser.UpdateButtonState then return end
+        listener:UnregisterEvent("ADDON_LOADED")
+        local plate, label = makeNameplate(browser, parent)
+        local resultID
+        local function refresh()
+            resultID = query(selectedResult, browser, parent)
+            local who = resultID and query(playerName, resultID)
+            if who then
+                if label:GetText() ~= who then label:SetText(who) end
+                if not plate:IsShown() then plate:Show() end
+            elseif plate:IsShown() then
+                plate:Hide()
+                label:SetText("")
+            end
+        end
+
+        -- Blizzard updates the action buttons after both selection changes
+        -- and provider resets. No row hooks, per-frame scans or key overrides.
+        hooksecurefunc(browser, "UpdateButtonState", refresh)
+        browser:HookScript("OnShow", refresh)
+        browser:HookScript("OnHide", function()
+            resultID = nil
+            plate:Hide()
+            label:SetText("")
+        end)
+        listener:RegisterEvent("LFG_LIST_SEARCH_RESULT_UPDATED")
+        listener:RegisterEvent("PLAYER_REGEN_DISABLED")
+        listener:RegisterEvent("PLAYER_REGEN_ENABLED")
+        listener:SetScript("OnEvent", function(_, event, id)
+            if resultID and (event ~= "LFG_LIST_SEARCH_RESULT_UPDATED" or public(id) == resultID) then refresh() end
+        end)
+        refresh()
+    end
+
+    listener:RegisterEvent("ADDON_LOADED")
+    listener:SetScript("OnEvent", function(_, _, loaded)
+        if loaded == "Blizzard_GroupFinder_VanillaStyle" then attach() end
+    end)
+    attach()
+end

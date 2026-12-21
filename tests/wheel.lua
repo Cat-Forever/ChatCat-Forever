@@ -1884,3 +1884,86 @@ do
     SmartNavigation,hooksecurefunc,issecretvalue=oldNav,oldHook,oldSecret
     print('PASS: custom tabs (docked primary-rect fallback, FontStringContainer, no visibleLines, secret rows, undocked) show browse arrow; LB/RB tab switching stays in browse mode')
 end
+
+-- Group Finder uses tree nodes, not the recycled visible row or a hover target.
+do
+    local savedParent,savedBrowse,savedAPI=LFGParentFrame,LFGBrowseFrame,C_LFGList
+    local oldHook,oldChat,oldTab=hooksecurefunc,C_ChatInfo,LFGPARENT_BROWSING_TAB_INDEX
+    local parent,browser=widget(),widget()
+    local lookups,locked,selected=0,false,{}
+    local bindingsBefore,clearsBefore=binds,clears
+    local results={
+        [81]={searchResultID=81,leaderName='青枫 归舟',numMembers=1,name='招募标题'},
+        [28]={searchResultID=28,leaderName='云深 远山',numMembers=4,name='不是玩家名'},
+    }
+    C_LFGList={GetSearchResultInfo=function(id)
+        lookups=lookups+1
+        if id==404 then error('expired') end
+        return results[id]
+    end}
+    C_ChatInfo={InChatMessagingLockdown=function()return locked end}
+    browser.selectionBehavior={GetSelectedElementData=function()return selected end}
+    function browser:HookScript(key,fn) assert(not self.scripts[key]);self:SetScript(key,fn) end
+    function browser:UpdateButtonState() self.updates=(self.updates or 0)+1 end
+    function hooksecurefunc(obj,key,post)
+        assert(obj==browser and key=='UpdateButtonState')
+        local original=obj[key]
+        obj[key]=function(...) original(...);post(...) end
+    end
+    local function selectRow(id)
+        selected=id and {{data={index=1,resultID=id,category=2}}} or {}
+        browser:UpdateButtonState()
+    end
+    -- Exercise load-on-demand and a Finder already loaded before ChatCat.
+    local initial=#frames
+    assert(loadfile('Browse.lua'))(addonName,{})
+    local listener=frames[initial+1]
+    assert(listener.events.ADDON_LOADED and #frames==initial+1)
+    LFGParentFrame,LFGBrowseFrame,LFGPARENT_BROWSING_TAB_INDEX=parent,browser,2
+    parent.selectedTab=1;browser.shown=false
+    listener.scripts.OnEvent(listener,'ADDON_LOADED','Unrelated')
+    assert(#frames==initial+1)
+    listener.scripts.OnEvent(listener,'ADDON_LOADED','Blizzard_GroupFinder_VanillaStyle')
+    assert(not listener.events.ADDON_LOADED and listener.events.LFG_LIST_SEARCH_RESULT_UPDATED)
+    local plate=frames[initial+2]
+    assert(#frames==initial+2 and not plate.shown and not listener.scripts.OnUpdate)
+    assert(plate.point[1]=='TOP' and plate.point[2]==parent and plate.point[3]=='BOTTOM' and plate.point[4]==0 and plate.point[5]<0)
+    local label=plate.labels[1]
+    local function hidden()assert(not plate.shown and label:GetText()=='')end
+    local function visible(s)assert(plate.shown and label:GetText()==s,label:GetText())end
+    local function event(e,id)assert(listener.events[e]);listener.scripts.OnEvent(listener,e,id)end
+    selectRow(81);hidden();assert(lookups==0)
+    selected={};parent.selectedTab=2;browser:Show();hidden()
+    selected={{data={dividerType=1}}};browser:UpdateButtonState();hidden()
+    selectRow(81);visible('青枫 归舟')
+    local writes=label.writes;local reads=lookups
+    event('LFG_LIST_SEARCH_RESULT_UPDATED',28);assert(lookups==reads and label.writes==writes)
+    selectRow(28);visible('云深 远山')
+    results[28].leaderName='秋水 长天';event('LFG_LIST_SEARCH_RESULT_UPDATED',28);visible('秋水 长天')
+    selectRow(nil);hidden()
+    results[28].leaderName=nil;selectRow(28);hidden()
+    results[28].leaderName='星河 入梦';event('LFG_LIST_SEARCH_RESULT_UPDATED',28);visible('星河 入梦')
+    for _,key in ipairs({'isDelisted','hasSelf','censored'})do
+        results[28][key]=true;event('LFG_LIST_SEARCH_RESULT_UPDATED',28);hidden();results[28][key]=nil
+    end
+    for _,s in ipairs({'','  ','Restricted','|Hplayer:伪装|h','无效\n换行'})do
+        results[28].leaderName=s;selectRow(28);hidden()
+    end
+    selectRow(404);hidden();selectRow(99);hidden()
+    results[99]={leaderName='不匹配',searchResultID=777};selectRow(99);hidden()
+    selectRow(81);visible('青枫 归舟')
+    locked=true;event('PLAYER_REGEN_DISABLED');hidden()
+    locked=false;event('PLAYER_REGEN_ENABLED');visible('青枫 归舟')
+    browser.searching=true;browser:UpdateButtonState();hidden();browser.searching=false
+    parent.selectedTab=3;browser:UpdateButtonState();hidden();browser:Hide();hidden()
+    parent.selectedTab=2;browser:Show();visible('青枫 归舟')
+    parent.shown=false;browser:Hide();hidden();event('LFG_LIST_SEARCH_RESULT_UPDATED',81);hidden()
+    parent.shown=true;browser:Show();visible('青枫 归舟')
+    browser.scripts={};local n=#frames
+    assert(loadfile('Browse.lua'))(addonName,{})
+    assert(#frames==n+2 and frames[n+2].shown and frames[n+2].labels[1].text=='青枫 归舟')
+    assert(binds==bindingsBefore and clears==clearsBefore and not next(padBinds) and not addon.Browse.Active())
+    LFGParentFrame,LFGBrowseFrame,C_LFGList=savedParent,savedBrowse,savedAPI
+    hooksecurefunc,C_ChatInfo,LFGPARENT_BROWSING_TAB_INDEX=oldHook,oldChat,oldTab
+    print('PASS: Group Browser nameplate follows selected solo/leader, tab and window visibility, delayed names, delisting and protected data without input bindings')
+end
