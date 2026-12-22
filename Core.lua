@@ -1,7 +1,7 @@
 -- ChatCat session and persisted preferences. Keep the old SavedVariables key
 -- so upgrading doesn't need to touch the user's WTF folder.
 local packageName, addon = ...
-addon.VERSION = '1.0.0-zhCN.45'
+addon.VERSION = '1.0.0-zhCN.46'
 addon.art = 'Interface\\AddOns\\' .. packageName .. '\\Textures\\'
 local host = CreateFrame('Frame')
 local function preferences()
@@ -113,11 +113,11 @@ host:SetScript('OnEvent', function(frame, _, name)
     addon.Browse.WatchFriends()
 end)
 
--- ChatCat contact history, identity resolution and pinning.
+-- ChatCat recent conversations and contact identity resolution.
 
 -- The only persisted values here are character names (including realm) and
 -- BattleTags. Never keep message bodies, Real ID names or session account IDs.
-local W = { limit = 8, maxPins = 5 }
+local W = { limit = 8 }
 addon.Whispers = W
 local function valid(s)
     return not (issecretvalue and issecretvalue(s)) and type(s) == 'string'
@@ -156,7 +156,7 @@ local function clean(src, limit)
     end
     return dst
 end
-local activeBook, temporary = nil, { pins={}, recent={} }
+local activeBook, temporary = nil, { recent={} }
 local function book()
     if activeBook then return activeBook end
     local char = query(UnitGUID,'player')
@@ -164,12 +164,12 @@ local function book()
     if type(addon.db.whispers) ~= 'table' then addon.db.whispers = {} end
     local saved = addon.db.whispers[char]
     if type(saved) ~= 'table' then saved = {} end
-    activeBook = {pins=clean(saved.pins,W.maxPins), recent=clean(saved.recent,W.limit)}
-    addon.db.whispers[char] = activeBook
+    -- Leave older versions' settings intact, but never seed recency from them.
+    saved.recent = clean(saved.recent, W.limit)
+    addon.db.whispers[char] = saved
+    activeBook = saved
     return activeBook
 end
-function W.Pins() return book().pins end
-function W.Pinned(name) return find(W.Pins(),name) ~= nil end
 
 local function battleTag(info)
     if info and valid(info.battleTag) and info.battleTag:find('#',1,true) then return info.battleTag end
@@ -191,66 +191,11 @@ local function lookup(tag)
         if battleTag(info) and id(info.battleTag) == id(tag) then return info end
     end
 end
-function W.Friends()
-    local rows, seen = {}, {}
-    local function add(name, online, isBN)
-        if not valid(name) or seen[id(name)] then return end
-        seen[id(name)] = true
-        rows[#rows+1] = { name=name, online=online == true, bn=isBN }
-    end
-    if C_FriendList and query(C_FriendList.IsLegacyFriendSystemEnabled) ~= false then
-        for i=1,(query(C_FriendList.GetNumFriends) or 0) do
-            local f = query(C_FriendList.GetFriendInfoByIndex,i)
-            if f then add(f.name, f.connected, false) end
-        end
-    end
-    for i=1,(query(BNGetNumFriends) or 0) do
-        local f = account(i)
-        if f then add(bnContact(f),f.gameAccountInfo and f.gameAccountInfo.isOnline,battleTag(f) ~= nil) end
-    end
-    table.sort(rows,function(a,b)
-        if a.online ~= b.online then return a.online end
-        return a.name:lower() < b.name:lower()
-    end)
-    return rows
-end
-local function changed()
-    if addon.RefreshWhisperPage then addon.RefreshWhisperPage() end
-end
-function W.Pin(name)
-    local pins = W.Pins()
-    if not valid(name) or #pins >= W.maxPins or find(pins,name) then return false end
-    for _,row in ipairs(W.Friends()) do
-        if id(row.name) == id(name) then
-            pins[#pins+1] = row.name
-            changed()
-            return true
-        end
-    end
-    return false
-end
-function W.Unpin(name)
-    local pins = W.Pins()
-    local i = find(pins,name)
-    if not i then return false end
-    table.remove(pins,i)
-    changed()
-    return true
-end
 function W.Contacts()
-    local b = book()
-    local entries, seen = {}, {}
-    local function append(names,pinned)
-        for _,name in ipairs(names) do
-            if #entries >= W.limit then break end
-            local key = id(name)
-            if not seen[key] then
-                seen[key] = true
-                entries[#entries+1] = {name=name, key=key, pinned=pinned, recentRank=find(b.recent,name)}
-            end
-        end
+    local entries = {}
+    for i, name in ipairs(book().recent) do
+        entries[i] = {name=name, key=id(name), recentRank=i}
     end
-    append(b.pins,true); append(b.recent,false)
     return entries
 end
 -- Use the current roster entry matched by full BattleTag. An autocomplete miss
@@ -360,7 +305,7 @@ local function record(sender, seq)
     rank[key] = seq
     lastResolved = math.max(lastResolved,seq)
     if #recent > W.limit then rank[id(table.remove(recent))] = nil end
-    changed()
+    if addon.RefreshWhisperPage then addon.RefreshWhisperPage() end
 end
 
 local function contactByID(accountID)

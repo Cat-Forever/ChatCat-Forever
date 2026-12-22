@@ -4,8 +4,9 @@ local env=setmetatable({}, {__index=_G});env._G=env
 setfenv(1,env)
 local app={db={}}
 local nativeCreate=CreateFrame
+InputPromptMixin,InputIconTextureMixin={},{}
 function CreateFrame(kind,id,parent,template)
-    local f=nativeCreate(kind)
+    local f=nativeCreate(kind,nil,parent,template)
     f.parent=parent
     if id then _G[id]=f end
     return f
@@ -117,14 +118,15 @@ local function tick(w) if w.scripts.OnUpdate then w.scripts.OnUpdate(w,.1) end e
 local function event(w,e,...)assert(w.events[e]);w.scripts.OnEvent(w,e,...)end
 local function inactive(plate)assert(not plate.shown and not next(mapped))end
 local function shown(plate,parent,who,x,y)
-    assert(plate.shown and plate.point[1]=='BOTTOMLEFT' and plate.point[2]==parent and plate.point[3]=='BOTTOMRIGHT')
-    assert(plate.point[4]==8 and plate.point[5]==6)
+    assert(plate.shown and plate.point[1]=='TOP' and plate.point[2]==parent and plate.point[3]=='BOTTOM')
+    assert(plate.point[4]==0 and plate.point[5]==-6 and plate.height==44)
+    assert(plate.textures[1].atlas=='gamepad-footer-slot-bg' and plate.textures[2].atlas=='gamepad-footer-slot-frameneutral')
     assert(plate.labels[1].text==who,plate.labels[1].text)
     assert(mapped[x] and not mapped.PAD2 and not mapped.PADLTRIGGER and not mapped.PADRTRIGGER)
-    local hint=plate.labels[2].text
-    assert(hint:find(style..'-'..x..':20:20|a 密语好友',1,true),hint)
-    if y then assert(mapped[y] and hint:find(style..'-'..y..':20:20|a 组队邀请',1,true),hint)
-    else assert(not mapped[x=='PAD3' and 'PAD4' or 'PAD3'] and hint:find('暂不可邀请')) end
+    local p,q=plate.prompts[1],plate.prompts[2]
+    assert(p.shown and p.key==x and p.text=='密语好友')
+    if y then assert(mapped[y] and q.shown and q.key==y and q.text=='组队邀请' and not plate.note.shown)
+    else assert(not mapped[x=='PAD3' and 'PAD4' or 'PAD3'] and not q.shown and plate.note.shown and plate.note.text:find('暂不可邀请')) end
 end
 load('Core.lua');load('Browse.lua')
 app.Browse.WatchFriends();local loader=frames[#frames]
@@ -165,7 +167,7 @@ isSelf=false;event(watch,'BN_FRIEND_INFO_CHANGED');assert(mapped.PAD4)
 FriendsFrame.IgnoreListWindow:Show();tick(watch);inactive(plate);FriendsFrame.IgnoreListWindow:Hide();tick(watch)
 FriendsFrame.selectedTab=2;tick(watch);inactive(plate);FriendsFrame.selectedTab=1;tick(watch)
 FriendsListFrame:Hide();inactive(plate);assert(not watch.scripts.OnUpdate)
-print('PASS: Friends right HUD, native character/BN whisper, full-name and game-account invites, stale identity, multi-login and party restrictions')
+print('PASS: Friends bottom footer, native character/BN whisper, full-name and game-account invites, stale identity, multi-login and party restrictions')
 
 SocialUITabType={Friends=5};SocialUIFrame=widget();SocialUIFrame.tab=5
 function SocialUIFrame:GetSelectedTab()return self.tab end

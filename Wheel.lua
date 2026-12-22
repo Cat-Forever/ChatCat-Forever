@@ -51,7 +51,7 @@ end
 local W = addon.Whispers
 local needsContacts = false
 -- Stick hover uses a slot. A confirmed recipient uses identity, so a change in
--- recency, pin order or same-realm spelling cannot retarget the user's draft.
+-- recency or same-realm spelling cannot retarget the user's draft.
 local whisperKey
 local function ConfirmedSlot()
     if currentPage ~= 'WHISPERS' or not whisperKey then return end
@@ -71,17 +71,15 @@ local function ShortContact(name)
 end
 local function BuildWhisperPage()
     local entries = W.Contacts()
-    local latest
     local page = { [5]={type='PAGE_SWITCH', icon='commands_previous_wheel', label='返回'} }
     for i, entry in ipairs(entries) do
         local slot = i<5 and i or i+1
-        if entry.recentRank==1 then latest=slot end
-        page[slot] = {type='CONTACT', name=entry.name, key=entry.key, pinned=entry.pinned, recentRank=entry.recentRank,
+        page[slot] = {type='CONTACT', name=entry.name, key=entry.key, recentRank=entry.recentRank,
             icon='channels_reply_icon', label=ShortContact(entry.name)}
     end
     pages.WHISPERS = page
     needsContacts = false
-    return latest
+    return page[1] and 1 or nil
 end
 local function RefreshCenterHint()
     if currentPage=='COMMANDS' and not editMode then
@@ -98,14 +96,11 @@ local function RefreshCenterHint()
     if not show then return end
     local item = pages.WHISPERS[selected]
     if item and item.name then
-        local from = item.pinned and '固定好友' or '最近密语'
-        if item.recentRank then
-            from = (item.pinned and '固定 · ' or '')..'最近第'..item.recentRank..'位'
-        end
+        local from = '最近第'..item.recentRank..'位'
         if item.name:find('#',1,true) then from=from..' · 战网' end
         centerHint:SetText('|cffffd477'..from..'|r\n'..item.name)
     elseif not pages.WHISPERS[1] then
-        centerHint:SetText('暂无密语\n可在设置中固定好友\n向下返回')
+        centerHint:SetText('暂无密语记录\n向下返回')
     else
         centerHint:SetText('选择联系人\n回中确认 · 向下返回')
     end
@@ -184,13 +179,6 @@ local function PlaceItem(slot, item, angle)
     end
     label:SetPoint("CENTER", icon, "CENTER", lx, ly)
     local caption = item.label == "大脚世界频道" and "大脚\n世界频道" or item.label
-    if item.name then
-        local badges = item.pinned and '|cffffd477固定|r' or ''
-        if item.recentRank then
-            badges = badges .. (item.pinned and ' · ' or '') .. '|cffa0c8df最近|r'
-        end
-        caption = caption .. '\n' .. badges
-    end
     label:SetText(caption)
     icon:Show()
     label:Show()

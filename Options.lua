@@ -34,97 +34,6 @@ function addon.RefreshOptions()
     if refreshControls then refreshControls() end
 end
 
--- ChatCat's contact picker shares the general window but no chat controls.
--- A separate pane keeps the native chat edit box and the main controls untouched.
-local function MakeWhisperSettings(parent, generalPane)
-    local W = addon.Whispers
-    local pane = CreateFrame('Frame',nil,parent)
-    pane:SetAllPoints(parent)
-    pane:Hide()
-    local page, perPage, redraw = 1, 7
-    local pinnedRows, friendRows = {}, {}
-    local title = Line(pane,'',26,-163,'GameFontNormalLarge')
-    local slots = Line(pane,'',26,-193,'GameFontHighlightSmall')
-    local function close()
-        pane:Hide()
-        generalPane:Show()
-        refreshControls()
-    end
-    Button(pane,480,-157,132,'返回常规设置',close)
-    Line(pane,'已固定 · 点击取消',26,-237)
-    Line(pane,'好友列表 · 点击固定',320,-237)
-    local filter=CreateFrame('EditBox',addonName..'FriendFilter',pane,'InputBoxTemplate')
-    filter:SetSize(130,25)
-    filter:SetPoint('TOPLEFT',pane,'TOPLEFT',480,-230)
-    filter:SetAutoFocus(false)
-    filter:SetMaxLetters(40)
-    filter:SetScript('OnEscapePressed',function(self) self:ClearFocus() end)
-    filter:SetScript('OnEnterPressed',function(self) self:ClearFocus() end)
-    Line(pane,'搜索名字或战网昵称',477,-207,'GameFontDisableSmall')
-    for i=1,W.maxPins do
-        pinnedRows[i]=Button(pane,26,-266-(i-1)*39,252,'',function(self)
-            if self.contact then W.Unpin(self.contact); redraw() end
-        end)
-    end
-    for i=1,perPage do
-        friendRows[i]=Button(pane,319,-266-(i-1)*35,294,'',function(self)
-            if self.contact then W.Pin(self.contact); redraw() end
-        end)
-    end
-    Line(pane,'固定好友排在最前，剩余位置由最近\n收发的密语补齐，同一联系人只占一格。',26,-476,'GameFontHighlightSmall')
-    Line(pane,'只切换密语对象，不自动发送。',26,-540,'GameFontDisableSmall')
-    local empty = Line(pane,'未找到好友，请检查好友列表或搜索词。',322,-275,'GameFontDisableSmall')
-    local prev = Button(pane,319,-521,86,'上一页',function() page=page-1;redraw() end)
-    local nextButton = Button(pane,527,-521,86,'下一页',function() page=page+1;redraw() end)
-    local count = Line(pane,'',438,-528,'GameFontHighlightSmall')
-    redraw = function()
-        local pins = W.Pins()
-        title:SetText('密语轮盘  ·  已固定 '..#pins..' / '..W.maxPins)
-        slots:SetText('固定好友 '..#pins..' 人  +  最近密语最多 '..(W.limit-#pins)..' 人')
-        for i,button in ipairs(pinnedRows) do
-            button.contact = pins[i]
-            button:SetText(i..'    '..(pins[i] or '未固定'))
-            button:SetEnabled(pins[i]~=nil)
-        end
-        local q = (filter:GetText() or ''):lower()
-        local available = {}
-        for _,row in ipairs(W.Friends()) do
-            if q=='' or row.name:lower():find(q,1,true) then available[#available+1]=row end
-        end
-        local total=math.max(1,math.ceil(#available/perPage))
-        page=math.max(1,math.min(page,total))
-        for i,button in ipairs(friendRows) do
-            local row=available[(page-1)*perPage+i]
-            button.contact=row and row.name
-            button:SetShown(row~=nil)
-            if row then
-                local fixed = W.Pinned(row.name)
-                local prefix = fixed and '已固定' or (row.bn and '战网' or '角色')
-                button:SetText(prefix..'   '..row.name)
-                button:SetEnabled(not fixed and #pins<W.maxPins)
-            end
-        end
-        empty:SetShown(#available==0)
-        count:SetText(page..' / '..total)
-        prev:SetEnabled(page>1)
-        nextButton:SetEnabled(page<total)
-    end
-    filter:SetScript('OnTextChanged',function() page=1; redraw() end)
-    pane:SetScript('OnHide',function() filter:ClearFocus() end)
-    for _,event in ipairs({'FRIENDLIST_UPDATE','BN_FRIEND_LIST_SIZE_CHANGED','BN_FRIEND_INFO_CHANGED','BN_CONNECTED','BN_DISCONNECTED'}) do
-        pcall(pane.RegisterEvent,pane,event)
-    end
-    pane:SetScript('OnEvent',function(self) if self:IsVisible() then redraw() end end)
-    return function()
-        page=1
-        filter:SetText('')
-        generalPane:Hide()
-        pane:Show()
-        redraw()
-    end,close
-end
-
-
 -- The three spare sectors share one parchment icon. Edits stay local until
 -- Save; closing this pane never discards an already saved binding.
 local function makeFavoriteSettings(root, general)
@@ -225,7 +134,6 @@ local function makeGeneral(root)
     local db, fields, syncing = addon.db, {}, false
     local page = CreateFrame('Frame', nil, root)
     page:SetAllPoints(root)
-    local openPicker, closePicker = MakeWhisperSettings(root, page)
     local openFavorites, closeFavorites = makeFavoriteSettings(root, page)
     local function readback(fn) fields[#fields+1] = fn end
     refreshControls = function()
@@ -306,11 +214,8 @@ local function makeGeneral(root)
     Line(page,'常规设置',26,-163,'GameFontNormalLarge')
     toggle(26,-202,'在聊天框输入时自动打开轮盘','autoOpen')
     toggle(342,-157,'跟随原生主轮盘的位置、大小和配色','nativeLayout',false,addon.RefreshWheel)
-    local pins = Button(page,342,-193,124,'',openPicker)
-    local quick = Button(page,473,-193,124,'',openFavorites)
+    local quick = Button(page,342,-193,255,'',openFavorites)
     readback(function()
-        local book = addon.Whispers
-        pins:SetText(('密语好友  %d/%d'):format(#book.Pins(),book.maxPins))
         local _, count = addon.Favorites.List()
         quick:SetText(('常用项  %d/%d'):format(count,#addon.Favorites.slots))
     end)
@@ -337,7 +242,7 @@ local function makeGeneral(root)
     end)
     Button(page,342,-532,255,'将设置窗口移回中央',function() position(0,0) end)
     Line(page,'右摇杆回中确认，向下翻页。短按 R3 编辑，长按浏览。关闭同步后可拖动预览轮盘。',26,-575,'GameFontHighlightSmall')
-    return function() closePicker(); closeFavorites() end
+    return closeFavorites
 end
 
 local function launcher()
@@ -346,7 +251,7 @@ local function launcher()
     pane:SetSize(620,350)
     pane:Hide()
     Line(pane,addonName,24,-24,'GameFontNormalLarge')
-    Line(pane,'调整聊天轮盘、密语好友和小地图入口。',24,-58,'GameFontHighlight')
+    Line(pane,'调整聊天轮盘、常用项和小地图入口。',24,-58,'GameFontHighlight')
     Button(pane,24,-94,236,'打开轮盘设置',addon.ShowVoiceWheelGUI)
     Button(pane,24,-132,236,'重置设置窗口位置',function() position(0,0); addon.ShowVoiceWheelGUI() end)
     if Settings and Settings.RegisterAddOnCategory and Settings.RegisterCanvasLayoutCategory then

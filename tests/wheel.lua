@@ -7,8 +7,14 @@ local function widget(name)
     if name then _G[name]=f end
     return f
 end
-function CreateFrame(_,name)
-    local f=widget(name); frames[#frames+1]=f; return f
+function CreateFrame(_,name,parent,template)
+    local f=widget(name); frames[#frames+1]=f
+    if template=='InputPromptOneIconWithTextTemplate' then
+        f.parent=parent
+        function f:SetPromptInputIconKey(i,k) assert(i==1);self.key=k end
+        function f:SetPromptText(t) self.text=t;self:SetSize(24+4+#t*5,24) end
+    end
+    return f
 end
 function methods:SetScript(k,fn) self.scripts[k]=fn end
 function methods:RegisterEvent(e) self.events[e]=true end
@@ -40,6 +46,7 @@ end
 function methods:SetText(t) self.text=t;self.writes=(self.writes or 0)+1 end
 function methods:SetVertexColor(...) self.color={...} end
 function methods:GetText() return self.text or '' end
+function methods:GetStringWidth() return #self:GetText()*5 end
 function methods:SetAutoFocus() end
 function methods:SetMaxLetters() end
 function methods:ClearFocus() end
@@ -144,7 +151,7 @@ function edit:SetCursorPosition(p) self.cursor=p end
 ACTIVE_CHAT_EDIT_BOX=edit
 local channels={7,'综合 - 暴风城',false, 5,'交易 - 城市',false, 9,'大脚世界频道',false, 3,'寻求组队',false}
 function GetChannelList() return unpack(channels) end
-GamepadChatWheelDB={exclusiveR3=false,customPositionUiparentV071=true,scale=1.2,placement='CUSTOM',x=-100,y=110,opacity=.62}
+GamepadChatWheelDB={whispers={TestGUID={pins={'旧固定好友','伙伴#2468'},recent={}}},exclusiveR3=false,customPositionUiparentV071=true,scale=1.2,placement='CUSTOM',x=-100,y=110,opacity=.62}
 for line in io.lines(addonName..'.toc') do
     local file=line:match('^(%w+%.lua)')
     if file then assert(loadfile(file))(addonName,addon) end
@@ -356,35 +363,29 @@ end
 whisperPage();incoming('新来信-乙服');stick(70);assert(label('新来信-乙服'))
 incoming('插队-乙服');stick(0,0);assert(edit.tell=='新来信-乙服')
 checkLights(2);back();whisperPage();assert(edit.tell=='插队-乙服');back()
-local friends={'甲','乙','丙','丁','长名字测试超过五个字','戊','己','庚','辛','壬'}
-C_FriendList={GetNumFriends=function() return #friends end, GetFriendInfoByIndex=function(i) return {name=friends[i],connected=i%2==1} end}
 local account={accountName='AccountName',battleTag='伙伴#2468',bnetAccountID=35,gameAccountInfo={isOnline=true}}
 C_BattleNet={GetFriendAccountInfo=function(i) if i==1 then return account end end,
     GetAccountInfoByID=function(id) assert(id==35);return account end}
 function BNGetNumFriends() return 1 end
 function BNet_GetBNetIDAccount(n) if n==account.accountName then return 35 end end
-assert(#W.Friends()==11 and not W.Pin('陌生人'))
-for i=1,5 do
-    assert(W.Pin(friends[i]))
-    list=W.Contacts();assert(#list==8)
-    for j=1,8 do assert(list[j].pinned==(j<=i)) end
-    assert(list[i].name==friends[i] and list[i+1].name=='插队-乙服')
+assert(not W.Pin and not W.Unpin and not W.Pins and not W.Pinned and not W.Friends)
+list=W.Contacts();assert(#list==8)
+for i,entry in ipairs(list) do
+    assert(not entry.pinned and entry.recentRank==i and entry.name==GamepadChatWheelDB.whispers.TestGUID.recent[i])
 end
-assert(not W.Pin('戊') and not W.Pin('乙') and #W.Pins()==5)
-whisperPage();assert(edit.tell=='插队-乙服');checkLights(7) -- first non-pin after five pins
+whisperPage();assert(edit.tell=='插队-乙服' and not label('固定'));checkLights(1)
 local reply='channels_reply_icon'
 checkArtwork({reply,reply,reply,reply,'commands_previous_wheel',reply,reply,reply,reply})
 back()
 incoming('甲-甲服');incoming('甲-乙服');outgoing('甲');list=W.Contacts()
-assert(#list==8 and list[1].name=='甲' and list[6].name=='甲-乙服' and list[7].name=='插队-乙服')
-whisperPage();assert(edit.tell=='甲');checkLights(1);stick(-130);assert(label('长名字测试超过五个字'));stick(0,0);assert(edit.tell==friends[5]);back()
-for i=1,5 do assert(W.Unpin(friends[i])) end
-assert(#W.Pins()==0 and not W.Unpin('戊') and #W.Contacts()==8)
+assert(#list==8 and list[1].name=='甲' and list[2].name=='甲-乙服' and list[3].name=='插队-乙服')
+incoming('长名字测试超过五个字');whisperPage();assert(label('长名字测试超过五个字') and label('最近第1位'));back()
+outgoing('甲')
 fire('CHAT_MSG_BN_WHISPER','never-save-message-body','AccountName','','','','',0,0,'',0,1,'',35)
 assert(W.Contacts()[1].name=='伙伴#2468')
-assert(W.Pin('伙伴#2468') and W.Contacts()[2].name=='甲')
+assert(W.Contacts()[2].name=='甲')
 whisperPage();assert(edit.tell=='AccountName' and edit.kind=='BN_WHISPER');back()
-incoming('其他角色');whisperPage();assert(edit.tell=='其他角色');checkLights(2)
+incoming('其他角色');whisperPage();assert(edit.tell=='其他角色');checkLights(1)
 fire('CHAT_MSG_BN_WHISPER_INFORM','never-save-message-body','AccountName','','','','',0,0,'',0,1,'',35)
 assert(edit.tell=='其他角色');back();whisperPage();checkLights(1)
 assert(edit.tell=='AccountName' and edit.kind=='BN_WHISPER');back()
@@ -395,8 +396,8 @@ do
     account.accountName=token
     local before=edit.text
     whisperPage()
-    assert(label('固定|r · |cffa0c8df最近'))
-    stick(70);assert(label('固定 · 最近第1位'))
+    assert(not label('固定'))
+    stick(70);assert(label('最近第1位 · 战网'))
     stick(0,0);assert(edit.kind=='BN_WHISPER' and edit.tell==token and edit.text==before);back()
     local n=edit.updated
     BNet_GetBNetIDAccount=function() return 99 end
@@ -418,7 +419,7 @@ do
     end
     C_BattleNet.GetAccountInfoByID=function(n) return ready[n] end
     incoming('后来者')
-    assert(W.Contacts()[1].pinned and W.Contacts()[1].recentRank==2)
+    assert(W.Contacts()[1].name=='后来者' and W.Contacts()[2].name==tag and W.Contacts()[2].recentRank==2)
     mail(35) -- by-ID cache empty, but same account is in friend list
     assert(W.Contacts()[1].recentRank==1 and #timers==0)
     incoming('后来者');mail(0) -- recover the ID using the live account name
@@ -429,7 +430,7 @@ do
     incoming('更晚收到');ready[42]={battleTag='延迟好友#4321',bnetAccountID=42};tick()
     local last=GamepadChatWheelDB.whispers.TestGUID.recent
     assert(last[1]=='更晚收到' and last[2]=='延迟好友#4321' and last[3]==tag)
-    assert(W.Contacts()[1].recentRank==3 and #W.Contacts()==8)
+    assert(W.Contacts()[3].name==tag and W.Contacts()[3].recentRank==3 and #W.Contacts()==8)
     mail(43);mail(43);ready[43]={battleTag='重发#345',bnetAccountID=43};tick();tick()
     assert(last[1]=='重发#345' and last[2]=='更晚收到' and #last==8)
     mail(44);fire('BN_DISCONNECTED');ready[44]={battleTag='旧登录#543',bnetAccountID=44};tick()
@@ -442,11 +443,11 @@ do
     incoming('新角色');ready[46]={battleTag='晚解析#3456',bnetAccountID=46};tick()
     whisperPage();assert(edit.tell=='新角色' and last[2]=='晚解析#3456');back()
     for i=1,8 do incoming('换位'..i) end
-    assert(W.Contacts()[1].pinned and not W.Contacts()[1].recentRank)
+    for i,entry in ipairs(W.Contacts()) do assert(entry.name=='换位'..(9-i) and entry.recentRank==i) end
     mail(35);assert(W.Contacts()[1].recentRank==1)
     C_BattleNet.GetAccountInfoByID=originalByID
     account.accountName='AccountName'
-    print('PASS: live BN target, mismatched ID rejected, recent pinned label and order, fallback, retry, disconnect, no token persistence')
+    print('PASS: live BN target, mismatched ID rejected, recency order and eviction, fallback, retry, disconnect, no token persistence')
 end
 -- Exercise the real friends-pane call contract, not just SetTellTarget.
 do
@@ -505,10 +506,8 @@ end
 C_BattleNet.GetDefaultTitleWhisperTarget=function() return '角色-甲服' end
 whisperPage();assert(edit.kind=='WHISPER' and edit.tell=='角色-甲服');back()
 local saved=GamepadChatWheelDB.whispers['TestGUID']
-assert(saved.pins[1]=='伙伴#2468' and saved.recent[1]=='伙伴#2468' and #saved.recent==8)
+assert(saved.pins[1]=='旧固定好友' and saved.pins[2]=='伙伴#2468' and saved.recent[1]=='伙伴#2468' and #saved.recent==8)
 for _,v in ipairs(saved.recent) do assert(v~='never-save-message-body' and v~='AccountName') end
-assert(W.Unpin('伙伴#2468'))
--- Actual settings page: filter, pin, remove and return. No cross-page button captures.
 local function button(part)
     for _,f in ipairs(frames) do
         if f.text and f.text:find(part,1,true) and f.scripts.OnClick then return f end
@@ -516,12 +515,12 @@ local function button(part)
     error('missing button '..part)
 end
 local function click(part) local b=button(part);assert(b.enabled~=false);b.scripts.OnClick(b) end
-addon.ShowVoiceWheelGUI();click('密语好友');click('下一页');click('上一页')
-local search=assert(_G[addonName..'FriendFilter'])
-search:SetText('长名字');search.scripts.OnTextChanged();click('角色   长名字');assert(W.Pins()[1]==friends[5])
-click('1    长名字');assert(#W.Pins()==0); click('返回常规设置'); addon.settingsWindow:Hide()
+addon.ShowVoiceWheelGUI()
+assert(not pcall(button,'密语好友') and not _G[addonName..'FriendFilter'])
+assert(button('常用项  0/3').width==255)
+addon.settingsWindow:Hide()
 assert(edit.text=='组队来人' and binds==1 and pingCount==0)
-print('PASS: bidirectional recency, entry-only default, stay after selection, two dots, 8 sectors, stable selection, same-realm dedup, pins 0..5, Battle.net, search, pin and unpin')
+print('PASS: bidirectional recency, entry-only default, stay after selection, two dots, 8 sectors, stable selection, same-realm dedup, Battle.net, legacy pins ignored, contact picker removed')
 
 -- IDs can change while highlighted. Disabled/absent channels must not mutate the draft.
 stick(-210); channels[7]=2; stick(0,0); assert(edit.target==2)
@@ -762,7 +761,8 @@ do
     assert(#mark.textures==1 and arrow.atlas=='gamepad-largecursor-white' and arrow.color[1]==1)
     assert(arrow.color[2]>.7 and arrow.color[3]<.4 and not arrow.angle)
     assert(mark.width==24 and mark.height==24 and mark.point[1]=='RIGHT')
-    assert(#bar.textures==1 and bar.textures[1].texture:find('browse_hud.tga',1,true))
+    assert(bar.textures[1].atlas=='gamepad-footer-slot-bg' and bar.textures[2].atlas=='gamepad-footer-slot-frameneutral')
+    assert(bar.height==44 and bar.width==35+bar.caption:GetStringWidth()+bar.note:GetStringWidth())
     assert(bar.point[1]=='BOTTOM' and near(bar.point[4],360) and near(bar.point[5],272))
     local function status(text)
         local current=bar.labels[1].text
@@ -985,8 +985,8 @@ do
                 return style..'-'..key
             end}
             local function checkIcons()
-                local expected=('|A:%s-PADDLEFT:20:20|a 密语    |A:%s-PADDRIGHT:20:20|a 邀请    '
-                    ..'|A:%s-PADDUP:20:20|a 屏蔽    |A:%s-PADDDOWN:20:20|a 举报'):format(style,style,style,style)
+                local expected=('|A:%s-PADDLEFT:24:24|a 密语    |A:%s-PADDRIGHT:24:24|a 邀请    '
+                    ..'|A:%s-PADDUP:24:24|a 屏蔽    |A:%s-PADDDOWN:24:24|a 举报'):format(style,style,style,style)
                 assert(bar.labels[2].text==expected,bar.labels[2].text)
                 assert(padLive() and mark.shown and bar.shown)
             end
@@ -994,9 +994,28 @@ do
             style='Shapes';iconsChanged();checkIcons()
             full=true;blocked();full=false;hint('队伍已满')
             style='Reverse';iconsChanged();hint('队伍已满');tick(42);checkIcons()
-            style='Missing';iconsChanged();hint('↑|r 屏蔽');hint('Missing-PADDDOWN:20:20|a 举报')
+            style='Missing';iconsChanged();hint('↑|r 屏蔽');hint('Missing-PADDDOWN:24:24|a 举报')
             InputIconTextureSetUtility=oldIcons;iconsChanged();hint('←|r 密语')
-            print('PASS: native D-pad glyph order, 20px sizing, layout changes, feedback expiry and per-direction fallback')
+            print('PASS: native D-pad glyph order, 24px sizing, layout changes, feedback expiry and per-direction fallback')
+        end
+        do
+            local oldPrompt,oldTexture=InputPromptMixin,InputIconTextureMixin
+            InputPromptMixin,InputIconTextureMixin={},{}
+            iconsChanged()
+            local x=10+bar.caption:GetStringWidth()
+            for i,key in ipairs({'PADDLEFT','PADDRIGHT','PADDUP','PADDDOWN'})do
+                local p=bar.prompts[i]
+                assert(p.parent==bar and p.shown and p.key==key and p.text==({'密语','邀请','屏蔽','举报'})[i])
+                assert(p.point[1]=='LEFT' and p.point[4]==x+15 and p.height==24)
+                x=x+15+p.width
+            end
+            assert(bar.width==x+10 and bar.height==44 and not bar.note.shown)
+            local first,n=bar.prompts[1],#frames
+            full=true;blocked();full=false;hint('队伍已满')
+            for _,p in ipairs(bar.prompts)do assert(not p.shown)end
+            tick(42);assert(not bar.note.shown and first.shown and #frames==n and padLive())
+            InputPromptMixin,InputIconTextureMixin=oldPrompt,oldTexture;iconsChanged()
+            print('PASS: native bag footer spacing, one-line layout, prompt reuse and temporary feedback')
         end
         -- Neither mapped button state nor another button can send.
         r3=true;sample();sample(.65);r3=false;sample();guard.scripts.OnClick(guard,'RightButton',true)
@@ -1751,7 +1770,7 @@ do
     local markFrame,barFrame
     for _,f in ipairs(frames) do
         if not markFrame and f.textures[1] and f.textures[1].atlas=='gamepad-largecursor-white' then markFrame=f end
-        if not barFrame and f.textures[1] and f.textures[1].texture and f.textures[1].texture:find('browse_hud.tga',1,true) and f.labels then barFrame=f end
+        if not barFrame and f.textures[1] and f.textures[1].atlas=='gamepad-footer-slot-bg' and f.labels then barFrame=f end
     end
     assert(markFrame and barFrame)
 
@@ -1955,6 +1974,7 @@ do
     local plate=frames[initial+2]
     assert(#frames==initial+2 and not plate.shown and not listener.scripts.OnUpdate)
     assert(plate.point[1]=='TOP' and plate.point[2]==parent and plate.point[3]=='BOTTOM' and plate.point[4]==0 and plate.point[5]<0)
+    assert(plate.textures[1].atlas=='gamepad-footer-slot-bg' and plate.textures[2].atlas=='gamepad-footer-slot-frameneutral')
     local label=plate.labels[1]
     local function hidden()assert(not plate.shown and label:GetText()=='')end
     local function visible(s)assert(plate.shown and label:GetText()==s,label:GetText())end
@@ -2101,7 +2121,7 @@ do
     local function expect(x,y,action)
         assert(plate.shown and mapped[x]==(results[chosen].numMembers==1 and owner or send) and mapped[y]==refreshButton and not mapped.PAD2)
         local text=hint:GetText()
-        assert(text:find(style..'-'..x..':20:20|a '..action,1,true) and text:find(style..'-'..y..':20:20|a 重新搜索',1,true),text)
+        assert(text:find(style..'-'..x..':24:24|a '..action,1,true) and text:find(style..'-'..y..':24:24|a 重新搜索',1,true),text)
     end
     for _,b in ipairs({0,1})do
         base=b;held={[base]=false,[base+2]=true};selectID(10);disabled()

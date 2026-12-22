@@ -1,10 +1,10 @@
 -- D-pad: left whispers, right invites, up ignores and down opens a chat report.
 -- Never parse message bodies, open a menu, move the cursor or send a draft.
 local addonName, addon = ...
-local hudSheet = "Interface\\AddOns\\" .. addonName .. "\\Textures\\browse_hud.tga"
+local arrowSheet = "Interface\\AddOns\\" .. addonName .. "\\Textures\\browse_hud.tga"
 local B = {}
 addon.Browse = B
-local view, panel, marker, title, hint
+local view, panel, marker
 local min, max = math.min, math.max
 
 local function public(value)
@@ -215,24 +215,102 @@ function B.MenuOpen()
     return manager and query(manager.IsAnyMenuOpen, manager)
 end
 
--- Use the same native 20px button art in the chat, finder and friends HUDs.
-local function buttonIcon(key)
-    local icons = InputIconTextureSetUtility
-    local atlas = query(icons and icons.GetNormalActiveInputIconButtonTexture, key)
-    if type(atlas) == "string" and atlas ~= "" then return "|A:" .. atlas .. ":20:20|a" end
+-- Same visual components as the combined bags' InputPromptLegend, without
+-- registering a second Blizzard binding group or touching the bag frame.
+local function makeFooter(owner, anchor)
+    local bar = CreateFrame("Frame", nil, owner)
+    bar:Hide()
+    bar:EnableMouse(false)
+    bar:SetClampedToScreen(true)
+    if anchor then bar:SetPoint("TOP", anchor, "BOTTOM", 0, -6) end
+    local bg = bar:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(bar)
+    local border = bar:CreateTexture(nil, "BORDER")
+    border:SetAllPoints(bar)
+    if bg.SetAtlas and query(C_Texture and C_Texture.GetAtlasInfo, "gamepad-footer-slot-bg") then
+        bg:SetAtlas("gamepad-footer-slot-bg")
+        border:SetAtlas("gamepad-footer-slot-frameneutral")
+    elseif bg.SetColorTexture then
+        bg:SetColorTexture(.04, .04, .05, .92)
+    end
+    bar.caption = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    bar.caption:SetWordWrap(false)
+    bar.caption:SetPoint("LEFT", bar, "LEFT", 10, 0)
+    bar.note = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    bar.note:SetWordWrap(false)
+    bar.prompts = {}
+    return bar
 end
+
+local function textWidth(font)
+    return math.ceil(font:GetStringWidth() or 0)
+end
+
+-- Keep the stock 10px margins, 24px inputs and 15px prompt spacing. Reuse
+-- each visual slot; names and feedback can change without allocating frames.
+local function renderFooter(bar, who, actions, message)
+    who = who or ""
+    if bar.caption:GetText() ~= who then bar.caption:SetText(who) end
+    local x = 10 + textWidth(bar.caption)
+    local count = 0
+    if actions and InputPromptMixin and InputIconTextureMixin then
+        for i, action in ipairs(actions) do
+            local prompt = bar.prompts[i]
+            if not prompt then
+                prompt = CreateFrame("Frame", nil, bar, "InputPromptOneIconWithTextTemplate")
+                bar.prompts[i] = prompt
+            end
+            if prompt.inputKey ~= action[1] then
+                prompt:SetPromptInputIconKey(1, action[1])
+                prompt.inputKey = action[1]
+            end
+            if prompt.caption ~= action[2] then
+                prompt:SetPromptText(action[2])
+                prompt.caption = action[2]
+            end
+            prompt:ClearAllPoints()
+            prompt:SetPoint("LEFT", bar, "LEFT", x + 15, 0)
+            prompt:Show()
+            x = x + 15 + prompt:GetWidth()
+            count = i
+        end
+    elseif actions then
+        -- Older clients may have only the atlas API, not the prompt template.
+        local parts, icons = {}, InputIconTextureSetUtility
+        for i, action in ipairs(actions) do
+            local atlas = query(icons and icons.GetNormalActiveInputIconButtonTexture, action[1])
+            local icon = type(atlas) == "string" and atlas ~= "" and ("|A:" .. atlas .. ":24:24|a")
+                or ("|cffffd477" .. action[3] .. "|r")
+            parts[i] = icon .. " " .. action[2]
+        end
+        if message then parts[#parts+1] = message end
+        message = table.concat(parts, "    ")
+    end
+    for i=count+1,#bar.prompts do bar.prompts[i]:Hide() end
+    local note = bar.note
+    if note:GetText() ~= (message or "") then note:SetText(message or "") end
+    note:SetShown(message ~= nil)
+    if message then
+        note:ClearAllPoints()
+        note:SetPoint("LEFT", bar, "LEFT", x + 15, 0)
+        x = x + 15 + textWidth(note)
+    end
+    bar:SetSize(x + 10, 44)
+end
+
+local directions = {
+    {GAMEPAD_DPAD_LEFT or "PADDLEFT", "密语", "←"},
+    {GAMEPAD_DPAD_RIGHT or "PADDRIGHT", "邀请", "→"},
+    {GAMEPAD_DPAD_TOP or "PADDUP", "屏蔽", "↑"},
+    {GAMEPAD_DPAD_BOTTOM or "PADDDOWN", "举报", "↓"},
+}
 local function updateControls()
-    if not view then return end
-    view.controls = (buttonIcon(GAMEPAD_DPAD_LEFT or "PADDLEFT") or "|cffffd477←|r") .. " 密语    "
-        .. (buttonIcon(GAMEPAD_DPAD_RIGHT or "PADDRIGHT") or "|cffffd477→|r") .. " 邀请    "
-        .. (buttonIcon(GAMEPAD_DPAD_TOP or "PADDUP") or "|cffffd477↑|r") .. " 屏蔽    "
-        .. (buttonIcon(GAMEPAD_DPAD_BOTTOM or "PADDDOWN") or "|cffffd477↓|r") .. " 举报"
-    if not view.hintTime then hint:SetText(view.controls) end
+    if view and view.speaker and not view.hintTime then renderFooter(panel, view.speaker, directions) end
 end
 local function feedback(v, text)
     if not v or view ~= v then return end
     v.hintTime = text and 2 or nil
-    hint:SetText(text or v.controls)
+    if text then renderFooter(panel, v.speaker, nil, text) else updateControls() end
 end
 -- Resolve the person, not a formatted chat string. The row pins the sender;
 -- markup, channel decorations, body links and guessed realms are never targets.
@@ -521,8 +599,8 @@ local function focusArrow(texture)
             end
         end
     end
-    -- Independent gold pointer in the spare area of the nameplate sheet.
-    texture:SetTexture(hudSheet)
+    -- Only the fallback arrow still uses the original sheet.
+    texture:SetTexture(arrowSheet)
     texture:SetTexCoord(832 / 1024, 896 / 1024, .25, .75)
     return 1, 1
 end
@@ -530,45 +608,24 @@ end
 -- The panel describes a matched speaker. The arrow belongs to the viewport,
 -- so system lines and an empty combat log can still be browsed without a panel.
 local function setSpeaker(label)
-    local text = label or ""
-    local show = text ~= ""
-    if (title:GetText() or "") ~= text then title:SetText(text) end
+    local show = label ~= nil and label ~= ""
+    if view then view.speaker, view.hintTime = label, nil end
+    if show then updateControls() else renderFooter(panel) end
     if panel:IsShown() ~= show then panel:SetShown(show) end
 end
 
 local function makeHUD()
-    local function box()
-        local f = CreateFrame("Frame", nil, UIParent)
-        f:SetFrameStrata("FULLSCREEN_DIALOG")
-        f:EnableMouse(false)
-        f:Hide()
-        return f
-    end
-    marker = box()
+    marker = CreateFrame("Frame", nil, UIParent)
+    marker:SetFrameStrata("FULLSCREEN_DIALOG")
+    marker:EnableMouse(false)
+    marker:Hide()
     marker:SetClampedToScreen(true)
     local arrow = marker:CreateTexture(nil, "ARTWORK")
     arrow:SetAllPoints(marker)
     marker.widthRatio, marker.heightRatio = focusArrow(arrow)
 
-    panel = box()
-    panel:SetSize(384, 64)
-    panel:SetClampedToScreen(true)
-    local bg = panel:CreateTexture(nil, "BACKGROUND")
-    bg:SetTexture(hudSheet)
-    bg:SetTexCoord(0, .75, 0, 1)
-    bg:SetAllPoints(panel)
-    local function label(y, font)
-        local text = panel:CreateFontString(nil, "OVERLAY", font)
-        text:SetSize(306, 20)
-        text:SetPoint("CENTER", panel, "CENTER", 0, y)
-        text:SetJustifyH("CENTER")
-        text:SetShadowOffset(1, -1)
-        text:SetWordWrap(false)
-        return text
-    end
-    title = label(11, "GameFontNormalLarge")
-    title:SetTextColor(1, .83, .46)
-    hint = label(-11, "GameFontHighlightSmall")
+    panel = makeFooter(UIParent)
+    panel:SetFrameStrata("FULLSCREEN_DIALOG")
     local manager = InputDeviceIconSetManager
     if manager and manager.RegisterActiveInputDeviceIconSetUpdatedCallback then
         manager:RegisterActiveInputDeviceIconSetUpdatedCallback(updateControls, panel)
@@ -777,7 +834,6 @@ local function clearSender(v)
     v.raw, v.target, v.tag = nil, nil, nil
 end
 local function clearSelection(v, expired)
-    if v.rank then feedback(v) end
     clearSender(v)
     setSpeaker(nil)
     v.key, v.rank, v.markedKey, v.markedRank = nil, nil, nil, nil
@@ -833,7 +889,6 @@ local function refreshSelection(v, move)
                 v.raw = name(args[2])
             end
         end
-        feedback(v)
         setSpeaker(author)
     end
     v.rank, v.count, v.key, v.restricted, v.expired = rank, count, key, restricted, false
@@ -917,7 +972,6 @@ function B.Start(edit, onPanel)
     if not panel then makeHUD() end
     B.RestoreScrolling()
     view = { frame = frame, edit = edit, onPanel = onPanel }
-    updateControls()
     lockScroll(view)
     refresh(view)
     return true
@@ -986,35 +1040,6 @@ do
     local left, top = GAMEPAD_FACE_LEFT or "PAD3", GAMEPAD_FACE_TOP or "PAD4"
     local friendsPanel, syncFinder
 
-    local function makeNameplate(browser, parent, onRight)
-        local plate = CreateFrame("Frame", nil, browser)
-        plate:Hide()
-        plate:EnableMouse(false)
-        plate:SetSize(384, 64)
-        if onRight then
-            plate:SetPoint("BOTTOMLEFT", parent, "BOTTOMRIGHT", 8, 6)
-        else
-            plate:SetPoint("TOP", parent, "BOTTOM", 0, -6)
-        end
-        plate:SetClampedToScreen(true)
-        local bg = plate:CreateTexture(nil, "BACKGROUND")
-        bg:SetTexture(hudSheet)
-        bg:SetTexCoord(0, .75, 0, 1)
-        bg:SetAllPoints(plate)
-        local function line(font, y)
-            local text = plate:CreateFontString(nil, "OVERLAY", font)
-            text:SetPoint("CENTER", plate, "CENTER", 0, y)
-            text:SetSize(310, 22)
-            text:SetJustifyH("CENTER")
-            text:SetWordWrap(false)
-            text:SetShadowOffset(1, -1)
-            return text
-        end
-        local label = line("GameFontNormalLarge", 11)
-        label:SetTextColor(1, .83, .46)
-        return plate, label, line("GameFontHighlightSmall", -11)
-    end
-
     local function selectedResult(browser, parent)
         if not parent:IsVisible() or not browser:IsVisible()
             or parent.selectedTab ~= (LFGPARENT_BROWSING_TAB_INDEX or 2)
@@ -1051,14 +1076,11 @@ do
         if style == "Reverse" then return top, left end
         return left, top
     end
-    local function glyph(key, style, fallback)
-        local manager = InputDeviceIconSetManager
-        if query(manager and manager.GetActiveInputDeviceIconSet, manager) == style then
-            local icon = buttonIcon(key)
-            if icon then return icon end
-        end
-        if style == "Shapes" then fallback = key == left and "□" or "△" end
-        return "|cffffd477" .. fallback .. "|r"
+    local function faceActions(style, primary, secondary)
+        local x, y = faceKeys(style)
+        local actions = {{x, primary, style == "Shapes" and "□" or "X"}}
+        if secondary then actions[2] = {y, secondary, style == "Shapes" and "△" or "Y"} end
+        return actions
     end
     local function faceHeld(only)
         local gp = C_GamePad
@@ -1096,7 +1118,7 @@ do
         local browser, parent = LFGBrowseFrame, LFGParentFrame
         if not browser or not parent or not browser.selectionBehavior or not browser.UpdateButtonState then return end
         listener:UnregisterEvent("ADDON_LOADED")
-        local plate, label, hint = makeNameplate(browser, parent)
+        local plate = makeFooter(browser, parent)
         local resultID, current, owner, bound, held, failed, rendered
         local refresh, sync
         local function release()
@@ -1109,7 +1131,7 @@ do
             release()
             rendered = nil
             if plate:IsShown() then plate:Hide() end
-            label:SetText(""); hint:SetText("")
+            renderFooter(plate)
         end
 
         -- Only solo invitations use an addon click handler. Never open chat
@@ -1173,14 +1195,12 @@ do
             end
             if rendered == current then return end
             rendered = current
-            if label:GetText() ~= current.who then label:SetText(current.who) end
-            local text = current.solo and "个人" or "队长"
             if bound then
-                local x, y = faceKeys(style)
-                text = glyph(x, style, "X") .. (current.solo and " 邀请玩家" or " 密语队长")
-                    .. "      " .. glyph(y, style, "Y") .. " 重新搜索"
+                local actions = faceActions(style, current.solo and "邀请玩家" or "密语队长", "重新搜索")
+                renderFooter(plate, current.who, actions)
+            else
+                renderFooter(plate, current.who, nil, current.solo and "个人" or "队长")
             end
-            if hint:GetText() ~= text then hint:SetText(text) end
             if not plate:IsShown() then plate:Show() end
         end
         syncFinder = sync
@@ -1291,7 +1311,7 @@ do
     local function watchPane(parent, pane, modern)
         local id = addonName .. (modern and "SocialFriendsPad" or "FriendsPad")
         local send = not modern and FriendsFrameSendMessageButton
-        local plate, label, hint = makeNameplate(pane, parent, true)
+        local plate = makeFooter(pane, parent)
         local watch = CreateFrame("Frame")
         local owner, bound, held, current, failed, rendered
         local refresh, sync
@@ -1377,14 +1397,14 @@ do
             if rendered == (bound or false) then return end
             rendered = bound or false
             local who = current and current.who or "好友"
-            local text = not current and "请选择一位在线好友" or not current.online and "好友离线" or "快捷键暂不可用"
             if bound and ready then
-                local x, y = faceKeys(style)
-                text = glyph(x, style, "X") .. " 密语好友      " .. (current.invite
-                    and glyph(y, style, "Y") .. " 组队邀请" or "|cffaaaaaa暂不可邀请|r")
+                local actions = faceActions(style, "密语好友", current.invite and "组队邀请")
+                local note = not current.invite and "|cffaaaaaa暂不可邀请|r" or nil
+                renderFooter(plate, who, actions, note)
+            else
+                local text = not current and "请选择一位在线好友" or not current.online and "好友离线" or "快捷键暂不可用"
+                renderFooter(plate, who, nil, text)
             end
-            if label:GetText() ~= who then label:SetText(who) end
-            if hint:GetText() ~= text then hint:SetText(text) end
             if not plate:IsShown() then plate:Show() end
         end
         refresh = function()
