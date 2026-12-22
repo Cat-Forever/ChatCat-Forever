@@ -110,8 +110,8 @@ end
 -- The 2x2 corner of each sheet holds the ring, the other cells its sectors.
 local dialSheets = { [8] = root .. "radial_eight.tga", [9] = root .. "radial_nine.tga" }
 local sectorCells = { 2, 3, 6, 7, 8, 9, 10, 11, 12 }
-local function DialLayer(level, size)
-    local layer = wheel:CreateTexture(nil, "OVERLAY", nil, level)
+local function DialLayer(level, size, owner)
+    local layer = (owner or wheel):CreateTexture(nil, "OVERLAY", nil, level)
     layer:SetSize(size, size)
     layer:SetSnapToPixelGrid(false)
     layer:SetTexelSnappingBias(0)
@@ -147,22 +147,42 @@ local function NativeLayer(level, atlas, angle)
     return t
 end
 
--- The stock ring has eight baked-in divisions. Map the two sides of each
--- original 45-degree sector to the actual 40-degree selection boundaries.
--- Four radial strips preserve the circular rims to subpixel accuracy without
--- overlapping translucent masks. All three layers share the same output rays.
-local strips = 4
-local function RadialStrip(level, info, source, target, offset)
+-- A strip's outer edge is straight. Where a ray changes from hitting the
+-- bottom of an overlay atlas to hitting its side, include the actual corner:
+-- otherwise the chord between those two hits cuts off a triangle of artwork.
+-- The selected and disabled rectangles need not have the same dimensions.
+local function SectorCuts(steps, ...)
+    local cuts = {}
+    for i=0,steps do cuts[#cuts+1] = 22.5 - i*45/steps end
+    for i=1,select('#', ...) do
+        local info = select(i, ...)
+        local angle = math.deg(math.atan2((info.width-1)/2, overlayRadius + (info.height-1)/2))
+        if angle > 0 and angle < 22.5 then
+            cuts[#cuts+1] = angle
+            cuts[#cuts+1] = -angle
+        end
+    end
+    table.sort(cuts, function(a,b) return a > b end)
+    for i=#cuts,2,-1 do
+        if cuts[i-1]-cuts[i] < 1e-6 then table.remove(cuts, i) end
+    end
+    return cuts
+end
+
+-- Map a native 45-degree sector into the requested arc. Keep the native UVs
+-- independent of the destination scale (full-size wheel or compact editor).
+local function RadialStrip(level, info, arc, first, last, overlay)
     local w, h = info.width, info.height
-    local size = math.max(w, h + 2*offset)
-    local t = DialLayer(level, size)
-    t:SetPoint("CENTER", background, "CENTER", 0, 0)
+    local offset = overlay and overlayRadius or 0
+    local size = math.max(w, h + 2*offset) * arc.scale
+    local t = DialLayer(level, size, arc.owner)
+    t:SetPoint("CENTER", arc.anchor, "CENTER", 0, 0)
     local file = info.file and info.file ~= 0 and info.file or info.filename
     if not file or t:SetTexture(file) == false then error("Missing radial atlas texture") end
     local uv = {}
-    local function edge(index, step, cornerX)
-        local a = rad(source + step*45/strips)
-        local b = rad(target + step*40/strips)
+    local function edge(index, angle, cornerX)
+        local a = rad((overlay and -90 or arc.source) + angle)
+        local b = rad(arc.target + angle*arc.span/45)
         local sx, sy = cos(a), sin(a)
         local dx, dy = cos(b), sin(b)
         local inner, outer = 0, (math.min(w,h)-1)/2
@@ -177,16 +197,29 @@ local function RadialStrip(level, info, source, target, offset)
             local u, v = .5 + r*sx/w, .5 - (offset + r*sy)/h
             uv[2*i-1] = info.leftTexCoord + (info.rightTexCoord-info.leftTexCoord)*u
             uv[2*i] = info.topTexCoord + (info.bottomTexCoord-info.topTexCoord)*v
-            t:SetVertexOffset(i, r*dx - cornerX, r*dy - cornerY)
+            t:SetVertexOffset(i, r*arc.scale*dx - cornerX, r*arc.scale*dy - cornerY)
         end
         vertex(index, outer, size/2)
         vertex(index+1, inner, -size/2)
     end
     -- WoW vertex order: upper left, lower left, upper right, lower right.
-    edge(1,  .5, -size/2)
-    edge(3, -.5,  size/2)
+    edge(1, first, -size/2)
+    edge(3, last, size/2)
     t:SetTexCoord(unpack(uv))
     return t
+end
+
+local function BuildSector(arc, faces, ring, light, dim, baseCuts, overlayCuts)
+    for j=1,#baseCuts-1 do
+        faces[#faces+1] = RadialStrip(-5, ring, arc, baseCuts[j], baseCuts[j+1], false)
+    end
+    local parts = {}
+    for j=1,#overlayCuts-1 do
+        local first, last = overlayCuts[j], overlayCuts[j+1]
+        parts[j] = {light=RadialStrip(-4, light, arc, first, last, true),
+            disabled=dim and RadialStrip(-3, dim, arc, first, last, true)}
+    end
+    return parts
 end
 
 local function BuildNativeDial(page)
@@ -207,19 +240,12 @@ local function BuildNativeDial(page)
         end
     else
         if not background.SetVertexOffset then return end
+        local baseCuts, overlayCuts = SectorCuts(4), SectorCuts(4, light, dim)
         for i=1,9 do
             local angle = Degrees(page, i)
-            local original = math.floor(angle/45 + .5)*45
-            dial[i] = {}
-            for j=1,strips do
-                local step = .5 - (j-.5)/strips
-                local dest = angle + step*40
-                local src = -90 + step*45
-                local faces = dial.faces
-                faces[#faces+1] = RadialStrip(-5, ring, original + step*45, dest, 0)
-                dial[i][j] = {light=RadialStrip(-4, light, src, dest, overlayRadius),
-                    disabled=RadialStrip(-3, dim, src, dest, overlayRadius)}
-            end
+            local arc = {owner=wheel, anchor=background, source=math.floor(angle/45 + .5)*45,
+                target=angle, span=40, scale=1}
+            dial[i] = BuildSector(arc, dial.faces, ring, light, dim, baseCuts, overlayCuts)
         end
     end
     return dial
@@ -313,10 +339,33 @@ local function RefreshAvailability()
     end
 end
 
--- All three 256px edit layers are authored in the same 160 UI-unit space.
--- The gold rim surrounding them belongs to the dial, not the overlay.
+local function selectionPaint()
+    local idx = addon.db.nativeLayout and 1 or addon.db.theme
+    return unpack(paints[idx] or paints[1])
+end
+
+-- The editor is a small two-way wheel, not a second input session. Widen
+-- the north and south sectors to meet at the horizontal diameter. Keep the
+-- text at normal UI scale and leave the original R3 gesture code alone.
+local function NativeEditor(disc)
+    if not background.SetVertexOffset then return end
+    local ring = C_Texture.GetAtlasInfo(ringName)
+    local light = C_Texture.GetAtlasInfo(lightName)
+    if not ring or not light or math.min(ring.width, ring.height) <= 1 then return end
+    local scale = 154 / math.min(ring.width, ring.height)
+    local faces, baseCuts, overlayCuts = {}, SectorCuts(16), SectorCuts(16, light)
+    local function half(angle)
+        local arc = {owner=disc, anchor=disc, source=angle, target=angle, span=180, scale=scale}
+        return BuildSector(arc, faces, ring, light, nil, baseCuts, overlayCuts)
+    end
+    local upper, lower = half(90), half(-90)
+    for _,t in ipairs(faces) do t:Show() end
+    return upper, lower, overlayRadius*scale
+end
+
 local function makeEditor()
     local disc = CreateFrame('Frame',nil,wheel)
+    disc:Hide()
     disc:SetSize(160,160)
     disc:SetPoint('CENTER',background,'CENTER',0,0)
     disc:EnableMouse(false)
@@ -334,21 +383,38 @@ local function makeEditor()
         f:SetText(text)
         return f
     end
-    disc.plate = insert('plate','BACKGROUND')
-    disc.deleteGlow = insert('erase','ARTWORK')
-    disc.clearGlow = insert('clear','ARTWORK')
-    disc.deleteLabel = caption('↑ 删除',36)
-    disc.clearLabel = caption('↓ 清空',-36)
-    local exit = caption('R3 退出',0,'GameFontNormalSmall')
-    exit:SetTextColor(.99,.85,.57)
-    disc:Hide()
+    local ok, upper, lower, radius = pcall(NativeEditor, disc)
+    if ok and upper then
+        disc.deleteGlow, disc.clearGlow = upper, lower
+        disc.deleteLabel = caption('删除', radius, 'GameFontNormal')
+        disc.clearLabel = caption('清空', -radius, 'GameFontNormal')
+    else
+        -- Clients without the native mesh API retain a complete fallback.
+        disc.plate = insert('plate','BACKGROUND')
+        disc.deleteGlow = {{light=insert('erase','ARTWORK')}}
+        disc.clearGlow = {{light=insert('clear','ARTWORK')}}
+        disc.deleteLabel = caption('↑ 删除',36)
+        disc.clearLabel = caption('↓ 清空',-36)
+    end
+    if not disc.plate and InputIconTextureMixin and InputDeviceIconSetManager then
+        local icon = CreateFrame('Frame',nil,disc,'InputIconTextureFrameTemplate')
+        icon:SetSize(20,20)
+        icon:SetPoint('CENTER',disc,'CENTER',0,7)
+        icon:SetInputKey(GAMEPAD_STICK_RIGHT_PRESS or 'PADRSTICK')
+        disc.exitLabel = caption('退出',-12,'GameFontNormalSmall')
+    else
+        disc.exitLabel = caption('R3 退出',0,'GameFontNormalSmall')
+    end
     return disc
 end
 local function RefreshEditHUD()
-    local function highlight(layer, text, action)
+    local function highlight(parts, text, action)
         local lit = editMode and editChoice == action
-        layer:SetShown(not not lit)
-        text:SetTextColor(1, lit and .99 or .85, lit and .88 or .53)
+        for _,part in ipairs(parts) do
+            if lit then part.light:SetVertexColor(selectionPaint()) end
+            part.light:SetShown(not not lit)
+        end
+        if lit then text:SetTextColor(1,1,1) else text:SetTextColor(NORMAL_FONT_COLOR:GetRGB()) end
     end
     highlight(editHub.deleteGlow, editHub.deleteLabel, 'CHAR')
     highlight(editHub.clearGlow, editHub.clearLabel, 'CLEAR')
@@ -382,11 +448,10 @@ end
 local function RefreshVisuals()
     if currentPage ~= renderedPage then repaintPage() end
     RefreshCenterHint()
-    local idx = addon.db.nativeLayout and 1 or addon.db.theme
     for i,cell in ipairs(slots) do
         local enabled = not editMode and i == selected and pages[currentPage][i] ~= nil
         for _,part in ipairs(cell.parts) do
-            if enabled then part.light:SetVertexColor(unpack(paints[idx] or paints[1])) end
+            if enabled then part.light:SetVertexColor(selectionPaint()) end
             part.light:SetShown(enabled)
         end
     end

@@ -601,9 +601,10 @@ do
     whisperPage();assert(edit.tell=='新来的人');back();choose(70)
 end
 pressR3()
-assert(hub.shown and not footer.shown and not footerArt.shown and not hub.deleteGlow.shown and not hub.clearGlow.shown)
-stick(90); assert(hub.deleteGlow.shown and not hub.clearGlow.shown and edit.text=='组队来人')
-stick(0,0); assert(edit.text=='组队来' and not hub.deleteGlow.shown)
+local deleteGlow,clearGlow=hub.deleteGlow[1].light,hub.clearGlow[1].light
+assert(hub.shown and not footer.shown and not footerArt.shown and not deleteGlow.shown and not clearGlow.shown)
+stick(90); assert(deleteGlow.shown and not clearGlow.shown and edit.text=='组队来人')
+stick(0,0); assert(edit.text=='组队来' and not deleteGlow.shown)
 edit.text='中文 Hello!  é🐾'
 for _,expectedText in ipairs({'中文 Hello!  é','中文 Hello!  ','中文 Hello! ','中文 Hello!',
     '中文 Hello','中文 Hell','中文 Hel','中文 He','中文 H','中文 ','中文','中','',''}) do
@@ -611,8 +612,8 @@ for _,expectedText in ipairs({'中文 Hello!  é','中文 Hello!  ','中文 Hell
     assert(edit.text==expectedText and edit.cursor==#expectedText and edit.kind=='SAY')
 end
 edit.text='保留 text'; choose(0); assert(edit.text=='保留 text')
-stick(-90); assert(hub.clearGlow.shown and not hub.deleteGlow.shown and edit.text=='保留 text')
-stick(0,0); assert(edit.text=='' and edit.cursor==0 and not hub.clearGlow.shown)
+stick(-90); assert(clearGlow.shown and not deleteGlow.shown and edit.text=='保留 text')
+stick(0,0); assert(edit.text=='' and edit.cursor==0 and not clearGlow.shown)
 pressR3(); assert(not hub.shown and footerArt.shown); choose(30); assert(edit.kind=='PARTY')
 choose(-90); pressR3(); edit.text='test'; choose(90)
 assert(hub.shown and edit.text=='tes' and calls.follow==1)
@@ -1396,8 +1397,8 @@ do
     end
     assert(hub.width==160 and hub.height==160)
     local plate=pixels(hub.plate,'plate')
-    local up=pixels(hub.deleteGlow,'erase')
-    local down=pixels(hub.clearGlow,'clear')
+    local up=pixels(deleteGlow,'erase')
+    local down=pixels(clearGlow,'clear')
     assert(plate(0,0)>240 and up(0,0)==0 and down(0,0)==0)
     assert(up(0,36)>145 and down(0,36)==0 and down(0,-36)>145 and up(0,-36)==0)
     for x=-79,79 do for y=-79,79 do
@@ -2186,4 +2187,4 @@ do
 end
 
 assert(loadfile('tests/friends.lua'))(addonName,widget,frames)
-assert(loadfile('tests/radial.lua'))(addonName,addon,methods)
+assert(loadfile('tests/radial.lua'))(addonName,addon,methods,frames)
