@@ -347,9 +347,9 @@ end
 
 -- A Battle.net whisper identifies an account, not necessarily a single WoW
 -- character. Do not pick a random session or treat a BattleTag as a unit.
-local function gameFor(target)
+local function gameFor(target, friendIndex)
     local bn = C_BattleNet
-    local index = query(BNGetFriendIndex, target.uid)
+    local index = friendIndex or query(BNGetFriendIndex, target.uid)
     if type(index) ~= "number" or index < 1 or not bn then return end
     local function sameFriend()
         local friend = query(bn.GetFriendAccountInfo, index)
@@ -962,19 +962,24 @@ function B.Update(elapsed)
     return true
 end
 
--- Forever's Group Browser is load-on-demand. Observe only the committed
--- selection; pooled scroll rows and the gamepad hover target are not stable.
+-- Group Browser and Friends share the two-button HUD. Use native selection,
+-- never a pooled row or a transient gamepad hover target.
 do
     local listener = CreateFrame("Frame")
     local padName = addonName .. "GroupBrowserPad"
     local left, top = GAMEPAD_FACE_LEFT or "PAD3", GAMEPAD_FACE_TOP or "PAD4"
+    local friendsPanel, syncFinder
 
-    local function makeNameplate(browser, parent)
+    local function makeNameplate(browser, parent, onRight)
         local plate = CreateFrame("Frame", nil, browser)
         plate:Hide()
         plate:EnableMouse(false)
         plate:SetSize(384, 64)
-        plate:SetPoint("TOP", parent, "BOTTOM", 0, -6)
+        if onRight then
+            plate:SetPoint("TOPLEFT", parent, "TOPRIGHT", 8, -6)
+        else
+            plate:SetPoint("TOP", parent, "BOTTOM", 0, -6)
+        end
         plate:SetClampedToScreen(true)
         local bg = plate:CreateTexture(nil, "BACKGROUND")
         bg:SetTexture(hudSheet)
@@ -1040,21 +1045,36 @@ do
         if style == "Shapes" then fallback = key == left and "□" or "△" end
         return "|cffffd477" .. fallback .. "|r"
     end
-    local function faceHeld()
+    local function faceHeld(only)
         local gp = C_GamePad
         local state = query(gp and gp.GetDeviceMappedState)
         local buttons = state and public(state.buttons)
         if not buttons then return false end
         local base = buttons[0] ~= nil and 0 or 1
         local x, y = query(gp.ButtonBindingToIndex, left), query(gp.ButtonBindingToIndex, top)
-        return (x and x >= 0 and buttons[x + base]) or (y and y >= 0 and buttons[y + base])
+        return (only ~= top and x and x >= 0 and buttons[x + base])
+            or (only ~= left and y and y >= 0 and buttons[y + base])
     end
-    local function blocked()
+    local function blocked(parent)
         local db = addon.db
+        local manager = GamepadMode and GamepadMode.FrameControlsManager
+        local active = manager and manager.isUIFocused and query(manager.GetActiveFrame, manager)
         return (InCombatLockdown and InCombatLockdown()) or addon.preview or B.Active()
+            or (active and active ~= parent) or (not active and friendsPanel and parent ~= friendsPanel)
             or (db and (db.diagnosticVisualOnly or db.diagnosticNoCommands))
             or B.MenuOpen() or (GameMenuFrame and GameMenuFrame:IsVisible())
             or query(GetCurrentKeyBoardFocus) or query(addon.GetActiveEditBox)
+    end
+    local function makePad(id, onClick)
+        local pad = CreateFrame("Button", id, UIParent, "SecureHandlerStateTemplate")
+        pad:EnableMouse(false)
+        pad:RegisterForClicks("AnyDown", "AnyUp")
+        pad:SetScript("OnClick", onClick)
+        pad:SetAttribute("_onstate-combat", [[
+            if newstate == "combat" then self:ClearBindings() end
+        ]])
+        RegisterStateDriver(pad, "combat", "[combat] combat; idle")
+        return pad
     end
 
     local function attach()
@@ -1082,7 +1102,7 @@ do
         local function onInvite(_, button, down)
             if button ~= "LeftButton" then return end
             if not down then held = false; return end
-            if held or not bound or not current or not current.solo or not plate:IsVisible() or blocked() then return end
+            if held or not bound or not current or not current.solo or not plate:IsVisible() or blocked(parent) then return end
             held = true
             local id = query(selectedResult, browser, parent)
             local live = id and query(listing, id)
@@ -1101,16 +1121,7 @@ do
             sync()
         end
         local function bind(style)
-            if not owner then
-                owner = CreateFrame("Button", padName, UIParent, "SecureHandlerStateTemplate")
-                owner:EnableMouse(false)
-                owner:RegisterForClicks("AnyDown", "AnyUp")
-                owner:SetScript("OnClick", onInvite)
-                owner:SetAttribute("_onstate-combat", [[
-                    if newstate == "combat" then self:ClearBindings() end
-                ]])
-                RegisterStateDriver(owner, "combat", "[combat] combat; idle")
-            end
+            if not owner then owner = makePad(padName, onInvite) end
             local x, y = faceKeys(style)
             local refreshName = browser.RefreshButton:GetName()
             if not refreshName or _G[refreshName] ~= browser.RefreshButton then return false end
@@ -1132,7 +1143,7 @@ do
             if elapsed >= .08 then elapsed = 0; sync() end
         end
         sync = function()
-            if not current or blocked() or not browser:IsVisible() or not parent:IsVisible() then
+            if not current or blocked(parent) or not browser:IsVisible() or not parent:IsVisible() then
                 if bound or plate:IsShown() then hide() end
                 return
             end
@@ -1157,6 +1168,7 @@ do
             if hint:GetText() ~= text then hint:SetText(text) end
             if not plate:IsShown() then plate:Show() end
         end
+        syncFinder = sync
         local function close()
             resultID, current, failed = nil, nil, nil
             listener:SetScript("OnUpdate", nil)
@@ -1201,4 +1213,236 @@ do
         if loaded == "Blizzard_GroupFinder_VanillaStyle" then attach() end
     end)
     attach()
+
+    -- The original panel records a friend type/index. The newer Social UI
+    -- selects tree nodes containing an account snapshot. A roster reorder can
+    -- reuse that index, so check the current account against the selected node.
+    local function selectedFriend(parent, pane, modern)
+        local index, snapshot
+        if modern then
+            local node = pane.selectionBehavior:GetFirstSelectedElementData()
+            local data = node and public(node:GetData())
+            snapshot = data and public(data.accountInfo)
+            if not snapshot then return end
+            index = public(data.friendIndex)
+        else
+            index = public(parent.selectedFriend)
+        end
+        if type(index) ~= "number" or index < 1 then return end
+        if not modern and parent.selectedFriendType == FRIENDS_BUTTON_TYPE_WOW then
+            if query(C_FriendList.IsLegacyFriendSystemEnabled) == false then return end
+            local info = public(C_FriendList.GetFriendInfoByIndex(index))
+            local who = info and name(info.name)
+            local guid = info and name(info.guid)
+            if not who or not guid or guid == query(UnitGUID, "player") or isMyCharacter(who) then return end
+            return {index=index, who=who, guid=guid, online=public(info.connected) == true}
+        end
+        if not modern and parent.selectedFriendType ~= FRIENDS_BUTTON_TYPE_BNET then return end
+        local info = public(C_BattleNet.GetFriendAccountInfo(index))
+        local uid = info and public(info.bnetAccountID)
+        if type(uid) ~= "number" or uid <= 0 or (snapshot and public(snapshot.bnetAccountID) ~= uid)
+            or (BNIsSelf and query(BNIsSelf, uid) ~= false) then return end
+        local game = public(info.gameAccountInfo)
+        local tag = name(info.battleTag)
+        local title = name(query(C_BattleNet.GetDefaultTitleWhisperTarget, uid))
+        local who = title or tag
+        if not who or not game or (not title and not who:find("#", 1, true)) then return end
+        return {index=index, uid=uid, name=tag, who=who, online=public(game.isOnline) == true}
+    end
+
+    local function inviteTarget(row)
+        local party = C_PartyInfo
+        if not party or not row.online or query(party.IsPartyFull)
+            or (party.CanInvite and query(party.CanInvite) ~= true) then return end
+        local value, guid = row.who, row.guid
+        if row.uid then
+            local gameID, _, player = gameFor(row, row.index)
+            if not gameID or not C_BattleNet.InviteFriend then return end
+            value, guid = gameID, player
+        elseif not party.InviteUnit then return end
+        if query(party.IsGUIDInGroup, guid) then return end
+        -- Some native party buttons request to join the friend's group or
+        -- suggest a player to its leader. Y must only issue a direct invite.
+        local kind = query(GetDisplayedInviteType, guid)
+        if kind and kind ~= "INVITE" and kind ~= "INVITE_CROSS_FACTION" then return end
+        return value
+    end
+
+    local function sameFriend(a, b)
+        return a and b and a.index == b.index and a.uid == b.uid and a.guid == b.guid
+            and a.who == b.who and a.name == b.name and a.online == b.online
+    end
+
+    local function watchPane(parent, pane, modern)
+        local id = addonName .. (modern and "SocialFriendsPad" or "FriendsPad")
+        local send = not modern and FriendsFrameSendMessageButton
+        local plate, label, hint = makeNameplate(pane, parent, true)
+        local watch = CreateFrame("Frame")
+        local owner, bound, held, current, failed, rendered
+        local refresh, sync
+
+        local function available()
+            if not parent:IsVisible() or not pane:IsVisible() or friendsPanel ~= parent then return false end
+            if modern then
+                if parent:GetSelectedTab() ~= SocialUITabType.Friends or parent:GetActiveSideWindowType() then return false end
+            elseif (parent.selectedTab and parent.selectedTab ~= FRIEND_TAB_FRIENDS)
+                or (parent.IgnoreListWindow and parent.IgnoreListWindow:IsVisible())
+                or (pane.RIDWarning and pane.RIDWarning:IsVisible()) then return false end
+            return pane.ScrollBox:IsVisible() and not (FriendsFriendsFrame and FriendsFriendsFrame:IsVisible())
+                and not query(C_SocialRestrictions and C_SocialRestrictions.IsFriendsDisabled)
+                and not query(C_ChatInfo and C_ChatInfo.InChatMessagingLockdown)
+        end
+
+        local function release()
+            held = false
+            if not bound or (InCombatLockdown and InCombatLockdown()) then return end
+            local ok, cleared = pcall(ClearOverrideBindings, owner)
+            if ok and cleared ~= false then bound = nil end
+        end
+        local function hide()
+            release()
+            rendered = nil
+            if plate:IsShown() then plate:Hide() end
+        end
+        local function liveFriend()
+            if not bound or not plate:IsVisible() or not query(available) or inputStyle() ~= bound then return end
+            local live = query(selectedFriend, parent, pane, modern)
+            if sameFriend(live, current) then return live end
+        end
+        local function onInvite(_, button, down)
+            if button ~= "LeftButton" then return end
+            if not down then held = false; return end
+            if held or not current or not current.invite or blocked(parent) then return end
+            held = true
+            local live = liveFriend()
+            if not live or query(inviteTarget, live) ~= current.invite then
+                refresh(); actionError("好友或队伍状态已变化，请重新确认"); return
+            end
+            local fn = live.uid and C_BattleNet.InviteFriend or C_PartyInfo.InviteUnit
+            local ok, result = pcall(fn, current.invite)
+            if not ok or result == false then actionError("邀请未能发起") end
+        end
+
+        -- SocialUIFrame has no Send Message button. OPENCHAT opens the box
+        -- natively; only retarget that focused box on a physical X press.
+        -- Never intercept Enter, /commands, or other callers of OpenChat.
+        local function afterOpen(text, frame)
+            if not bound or type(text) ~= "nil" or frame ~= nil or B.MenuOpen()
+                or (InCombatLockdown and InCombatLockdown()) then return end
+            local x = faceKeys(bound)
+            if not faceHeld(x) then return end
+            local box = query(addon.GetActiveEditBox)
+            local row = box and liveFriend()
+            hide()
+            if not row or not row.online or query(ChatFrameUtil.GetActiveWindow) ~= box then return end
+            local ok, done, why = pcall(addon.Whispers.Apply, row.who, box, row.uid)
+            if not ok or not done then actionError(why or "未能切换好友密语") end
+        end
+        local function bind(style)
+            if not owner then owner = makePad(id, onInvite) end
+            local x, y = faceKeys(style)
+            bound = style -- include partial installs in rollback
+            if modern then
+                if SetOverrideBinding(owner, true, x, "OPENCHAT") == false then return false end
+            elseif SetOverrideBindingClick(owner, true, x, send:GetName(), "LeftButton") == false then return false end
+            if current.invite and SetOverrideBindingClick(owner, true, y, id, "LeftButton") == false then return false end
+            return true
+        end
+        sync = function()
+            if blocked(parent) or not query(available) then hide(); return end
+            local style = inputStyle()
+            local ready = current and current.online and (modern or (send and send:IsVisible() and send:IsEnabled()))
+            if bound and (not ready or bound ~= style) then release() end
+            if ready and not bound and not failed then
+                if faceHeld() then hide(); return end
+                local ok, installed = pcall(bind, style)
+                if not ok or not installed then failed = true; release() end
+            end
+            -- The idle tick only checks focus and layout, not the roster or icons.
+            if rendered == (bound or false) then return end
+            rendered = bound or false
+            local who = current and current.who or "好友"
+            local text = not current and "请选择一位在线好友" or not current.online and "好友离线" or "快捷键暂不可用"
+            if bound and ready then
+                local x, y = faceKeys(style)
+                text = glyph(x, style, "X") .. " 密语好友      " .. (current.invite
+                    and glyph(y, style, "Y") .. " 组队邀请" or "|cffaaaaaa暂不可邀请|r")
+            end
+            if label:GetText() ~= who then label:SetText(who) end
+            if hint:GetText() ~= text then hint:SetText(text) end
+            if not plate:IsShown() then plate:Show() end
+        end
+        refresh = function()
+            if friendsPanel ~= parent or not pane:IsVisible() then return end
+            local row = query(selectedFriend, parent, pane, modern)
+            if row then row.invite = query(inviteTarget, row) end
+            if (row or current) and (not sameFriend(row, current) or row.invite ~= current.invite) then hide() end
+            current, failed = row, nil
+            sync()
+        end
+
+        local elapsed = 0
+        local function tick(_, dt)
+            elapsed = elapsed + dt
+            if elapsed >= .08 then elapsed = 0; sync() end
+        end
+        local function close()
+            watch:SetScript("OnUpdate", nil)
+            hide()
+            current = nil
+            if friendsPanel == parent then friendsPanel = nil end
+            if syncFinder then syncFinder() end
+        end
+        local function show()
+            friendsPanel = parent
+            if syncFinder then syncFinder() end
+            watch:SetScript("OnUpdate", tick)
+            refresh()
+        end
+        if modern then
+            pane.selectionBehavior:RegisterCallback(SelectionBehaviorMixin.Event.OnSelectionChanged, refresh, watch)
+            hooksecurefunc(pane, "Refresh", refresh)
+            hooksecurefunc(ChatFrameUtil, "OpenChat", afterOpen)
+        else
+            hooksecurefunc("FriendsFrame_SelectFriend", refresh)
+            if send then send:HookScript("OnClick", sync) end
+        end
+        pane:HookScript("OnShow", show)
+        pane:HookScript("OnHide", close)
+        for _, event in ipairs({"FRIENDLIST_UPDATE", "BN_FRIEND_LIST_SIZE_CHANGED", "BN_FRIEND_INFO_CHANGED",
+            "BN_DISCONNECTED", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
+            "GAME_PAD_ACTIVE_CHANGED", "GAME_PAD_CONFIGS_CHANGED", "GAME_PAD_CONNECTED", "GAME_PAD_DISCONNECTED",
+            "PLAYER_LEAVING_WORLD"}) do watch:RegisterEvent(event) end
+        watch:SetScript("OnEvent", function(_, event)
+            if event == "PLAYER_LEAVING_WORLD" then close(); return end
+            if event == "PLAYER_REGEN_ENABLED" then release() end
+            refresh()
+        end)
+        if pane:IsVisible() then show() end
+    end
+
+    function B.WatchFriends()
+        local loader = CreateFrame("Frame")
+        local legacy, modern
+        local function install(_, event, loaded)
+            if event == "ADDON_LOADED" and loaded ~= "Blizzard_FriendsFrame" and loaded ~= "Blizzard_SocialUI" then return end
+            if not legacy and FriendsFrame and FriendsListFrame then
+                legacy = true
+                watchPane(FriendsFrame, FriendsListFrame, false)
+            end
+            local pane = SocialUIFrame and SocialUIFrame.FriendsList
+            if not modern and pane and pane.selectionBehavior then
+                modern = true
+                watchPane(SocialUIFrame, pane, true)
+            end
+            if (legacy and modern) or event == "PLAYER_LOGIN" then
+                loader:UnregisterEvent("PLAYER_LOGIN")
+                loader:UnregisterEvent("ADDON_LOADED")
+            end
+        end
+        loader:RegisterEvent("ADDON_LOADED")
+        loader:RegisterEvent("PLAYER_LOGIN")
+        loader:SetScript("OnEvent", install)
+        install()
+    end
 end

@@ -2130,3 +2130,5 @@ do
     GamepadMode,GamepadSharedUtility=oldMode,oldShared
     print('PASS: finder stale identity/type, native permissions, combat, menus, tab switches, rollback and queued-input cleanup')
 end
+
+assert(loadfile('tests/friends.lua'))(addonName,widget,frames)
