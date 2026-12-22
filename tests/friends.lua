@@ -119,12 +119,16 @@ local function event(w,e,...)assert(w.events[e]);w.scripts.OnEvent(w,e,...)end
 local function inactive(plate)assert(not plate.shown and not next(mapped))end
 local function shown(plate,parent,who,x,y)
     assert(plate.shown and plate.point[1]=='TOP' and plate.point[2]==parent and plate.point[3]=='BOTTOM')
-    assert(plate.point[4]==0 and plate.point[5]==-6 and plate.height==44)
+    assert(plate.point[4]==0 and plate.point[5]==-6 and plate.height==64)
     assert(plate.textures[1].atlas=='gamepad-footer-slot-bg' and plate.textures[2].atlas=='gamepad-footer-slot-frameneutral')
     assert(plate.labels[1].text==who,plate.labels[1].text)
     assert(mapped[x] and not mapped.PAD2 and not mapped.PADLTRIGGER and not mapped.PADRTRIGGER)
     local p,q=plate.prompts[1],plate.prompts[2]
     assert(p.shown and p.key==x and p.text=='密语好友')
+    local row=p.width+15+(y and q.width or plate.note:GetStringWidth())
+    assert(plate.caption.point[1]=='TOP' and plate.caption.point[4]==0 and plate.caption.point[5]<0)
+    assert(plate.width==math.max(row,plate.caption:GetStringWidth())+20)
+    assert(p.point[3]=='BOTTOM' and p.point[4]==-row/2 and p.point[5]==22)
     if y then assert(mapped[y] and q.shown and q.key==y and q.text=='组队邀请' and not plate.note.shown)
     else assert(not mapped[x=='PAD3' and 'PAD4' or 'PAD3'] and not q.shown and plate.note.shown and plate.note.text:find('暂不可邀请')) end
 end

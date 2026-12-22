@@ -106,8 +106,8 @@ local function RefreshCenterHint()
     end
 end
 
--- Both sheets have the same 4x4 grid of 256px cells. The top left 2x2
--- block holds a complete ring. The remaining cells store aligned sectors.
+-- Compatibility art for clients without the gamepad atlases or texture mesh API.
+-- The 2x2 corner of each sheet holds the ring, the other cells its sectors.
 local dialSheets = { [8] = root .. "radial_eight.tga", [9] = root .. "radial_nine.tga" }
 local sectorCells = { 2, 3, 6, 7, 8, 9, 10, 11, 12 }
 local function DialLayer(level, size)
@@ -127,25 +127,141 @@ local function SetSector(layer, sheet, cell, x, y)
     layer:SetPoint("CENTER", background, "CENTER", x, y)
 end
 
-local function UseDial(page)
+-- Use the client's own GamepadRadial artwork, not a second instance of
+-- GamepadRadial (which would register bindings and take over UI focus).
+local ringName = "gamepad-radial-menu-wheelbg"
+local lightName = "gamepad-radial-menu-selected"
+local dimName = "gamepad-radial-menu-disabled"
+local nativeDials, activeDial = {}, nil
+local overlayRadius = 150
+
+local function NativeLayer(level, atlas, angle)
+    local t = DialLayer(level, 1)
+    t:SetAtlas(atlas, true)
+    if angle then
+        t:SetPoint("CENTER", background, "CENTER", overlayRadius*cos(angle), overlayRadius*sin(angle))
+        t:SetRotation(angle + math.pi/2) -- Blizzard's unrotated wedge faces down.
+    else
+        t:SetPoint("CENTER", background, "CENTER", 0, 0)
+    end
+    return t
+end
+
+-- The stock ring has eight baked-in divisions. Map the two sides of each
+-- original 45-degree sector to the actual 40-degree selection boundaries.
+-- Four radial strips preserve the circular rims to subpixel accuracy without
+-- overlapping translucent masks. All three layers share the same output rays.
+local strips = 4
+local function RadialStrip(level, info, source, target, offset)
+    local w, h = info.width, info.height
+    local size = math.max(w, h + 2*offset)
+    local t = DialLayer(level, size)
+    t:SetPoint("CENTER", background, "CENTER", 0, 0)
+    local file = info.file and info.file ~= 0 and info.file or info.filename
+    if not file or t:SetTexture(file) == false then error("Missing radial atlas texture") end
+    local uv = {}
+    local function edge(index, step, cornerX)
+        local a = rad(source + step*45/strips)
+        local b = rad(target + step*40/strips)
+        local sx, sy = cos(a), sin(a)
+        local dx, dy = cos(b), sin(b)
+        local inner, outer = 0, (math.min(w,h)-1)/2
+        if offset > 0 then
+            -- Selected and disabled art are smaller rectangles centred 150
+            -- units below the origin. Stay half a texel inside their atlas.
+            inner = math.max(0, (offset - (h-1)/2) / -sy)
+            outer = math.min((offset + (h-1)/2) / -sy, (w-1)/2 / math.max(math.abs(sx), 1e-6))
+            if inner >= outer then error("Invalid radial overlay bounds") end
+        end
+        local function vertex(i, r, cornerY)
+            local u, v = .5 + r*sx/w, .5 - (offset + r*sy)/h
+            uv[2*i-1] = info.leftTexCoord + (info.rightTexCoord-info.leftTexCoord)*u
+            uv[2*i] = info.topTexCoord + (info.bottomTexCoord-info.topTexCoord)*v
+            t:SetVertexOffset(i, r*dx - cornerX, r*dy - cornerY)
+        end
+        vertex(index, outer, size/2)
+        vertex(index+1, inner, -size/2)
+    end
+    -- WoW vertex order: upper left, lower left, upper right, lower right.
+    edge(1,  .5, -size/2)
+    edge(3, -.5,  size/2)
+    t:SetTexCoord(unpack(uv))
+    return t
+end
+
+local function BuildNativeDial(page)
+    local ring = C_Texture.GetAtlasInfo(ringName)
+    local light = C_Texture.GetAtlasInfo(lightName)
+    local dim = C_Texture.GetAtlasInfo(dimName)
+    if not ring or not light or not dim then return end
+    for _,info in ipairs({ring, light, dim}) do
+        if info.width <= 1 or info.height <= 1 then return end
+    end
     local count = pageCount[page]
-    if dialCount == count then return end
-    local sheet = dialSheets[count]
-    background:SetTexture(sheet)
-    background:SetTexCoord(0, .5, 0, .5)
-    background:Show()
-    for i, slot in ipairs(slots) do
-        slot.light:Hide()
-        slot.disabled:Hide()
-        if i <= count then
-            -- Match the integer crop origins in the artwork before UI scaling.
-            local angle = rad(Degrees(page, i))
-            local x, y = math.floor(150 * cos(angle) + .5), math.floor(150 * sin(angle) + .5)
-            SetSector(slot.light, sheet, sectorCells[i], x, y)
-            SetSector(slot.disabled, sheet, sectorCells[i], x, y)
+    local dial = {faces={}}
+    if count == 8 then
+        dial.faces[1] = NativeLayer(-5, ringName)
+        for i=1,8 do
+            local a = rad(Degrees(page, i))
+            dial[i] = {{light=NativeLayer(-4, lightName, a), disabled=NativeLayer(-3, dimName, a)}}
+        end
+    else
+        if not background.SetVertexOffset then return end
+        for i=1,9 do
+            local angle = Degrees(page, i)
+            local original = math.floor(angle/45 + .5)*45
+            dial[i] = {}
+            for j=1,strips do
+                local step = .5 - (j-.5)/strips
+                local dest = angle + step*40
+                local src = -90 + step*45
+                local faces = dial.faces
+                faces[#faces+1] = RadialStrip(-5, ring, original + step*45, dest, 0)
+                dial[i][j] = {light=RadialStrip(-4, light, src, dest, overlayRadius),
+                    disabled=RadialStrip(-3, dim, src, dest, overlayRadius)}
+            end
         end
     end
-    dialCount = count
+    return dial
+end
+
+local function UseDial(page, alpha)
+    local count = pageCount[page]
+    if dialCount ~= count then
+        if activeDial then for _,t in ipairs(activeDial.faces) do t:Hide() end end
+        background:Hide()
+        for _,slot in ipairs(slots) do
+            for _,part in ipairs(slot.parts) do part.light:Hide(); part.disabled:Hide() end
+        end
+        if nativeDials[count] == nil then
+            -- All layers start hidden. If the client lacks a usable atlas or
+            -- mesh API, fall back as a complete dial, never a mix of pieces.
+            local ok, art = pcall(BuildNativeDial, page)
+            nativeDials[count] = ok and art or false
+        end
+        activeDial = nativeDials[count]
+        if not activeDial then
+            background:SetTexture(dialSheets[count])
+            background:SetTexCoord(0, .5, 0, .5)
+            background:Show()
+        end
+        for i,slot in ipairs(slots) do
+            slot.parts = activeDial and activeDial[i] or slot.backup
+            if not activeDial and i <= count then
+                local angle = rad(Degrees(page, i))
+                local x, y = math.floor(150*cos(angle)+.5), math.floor(150*sin(angle)+.5)
+                local part = slot.backup[1]
+                SetSector(part.light, dialSheets[count], sectorCells[i], x, y)
+                SetSector(part.disabled, dialSheets[count], sectorCells[i], x, y)
+            end
+        end
+        dialCount = count
+    end
+    if activeDial then
+        for _,t in ipairs(activeDial.faces) do t:SetAlpha(alpha); t:Show() end
+    else
+        background:SetAlpha(alpha)
+    end
 end
 
 local function BuildSlot()
@@ -153,11 +269,11 @@ local function BuildSlot()
     local disabled = DialLayer(-3, 256)
     disabled:SetDesaturated(true)
     disabled:SetVertexColor(.06, .07, .10, .84)
+    local backup = {{light=light, disabled=disabled}}
     local icon = wheel:CreateTexture(nil, "OVERLAY", nil, -1)
     icon:SetSize(64, 64)
     return {
-        light = light, disabled = disabled,
-        icon = icon,
+        parts = backup, backup = backup, icon = icon,
         label = Text("GameFontNormal", 80, 40),
     }
 end
@@ -188,8 +304,10 @@ local function RefreshAvailability()
     for i, slot in ipairs(slots) do
         local item = pages[currentPage][i]
         local unavailable = item and item.chatIndex and not addon.ChannelAvailable(item.chatIndex) or false
-        slot.disabled:SetShown(unavailable)
-        slot.light:SetDesaturated(unavailable)
+        for _,part in ipairs(slot.parts) do
+            part.disabled:SetShown(unavailable)
+            part.light:SetDesaturated(unavailable)
+        end
         slot.icon:SetDesaturated(unavailable)
         slot.label:SetTextColor((unavailable and DISABLED_FONT_COLOR or NORMAL_FONT_COLOR):GetRGB())
     end
@@ -242,9 +360,8 @@ local pageDot = 'gamepad-radialgamemenu-cursorbg-'
 local function repaintPage()
     local prefs = addon.db
     if currentPage == 'COMMANDS' then loadFavorites() end
-    UseDial(currentPage)
+    UseDial(currentPage, prefs.nativeLayout and 1 or prefs.opacity)
     header:SetText(titles[currentPage])
-    background:SetAlpha(prefs.nativeLayout and 1 or prefs.opacity)
     for i, marker in ipairs(indicators) do
         local active = i == (currentPage=='CHANNELS' and 1 or 2)
         marker:SetAtlas(pageDot .. (active and 'neutral' or 'inactive'))
@@ -268,8 +385,10 @@ local function RefreshVisuals()
     local idx = addon.db.nativeLayout and 1 or addon.db.theme
     for i,cell in ipairs(slots) do
         local enabled = not editMode and i == selected and pages[currentPage][i] ~= nil
-        if enabled then cell.light:SetVertexColor(unpack(paints[idx] or paints[1])) end
-        cell.light:SetShown(enabled)
+        for _,part in ipairs(cell.parts) do
+            if enabled then part.light:SetVertexColor(unpack(paints[idx] or paints[1])) end
+            part.light:SetShown(enabled)
+        end
     end
 end
 local function canCommit()

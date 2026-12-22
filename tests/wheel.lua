@@ -78,7 +78,7 @@ local font={GetRGB=function() return 1,1,1 end}
 NORMAL_FONT_COLOR,DISABLED_FONT_COLOR=font,font
 C_Texture={GetAtlasInfo=function(a)
     if a=='gamepad-largecursor-white' then return {width=32,height=32} end
-    if a=='gamepad-radial-menu-wheelbg' then return {width=480,height=480} end
+    if a=='gamepad-radial-menu-wheelbg' then return nil end -- exercise bundled fallback; native tested below
     return {width=180,height=200} -- also check non-square atlas regions
 end}
 UIParent=widget(); UIParent.cx,UIParent.cy,UIParent.scale=900,540,0.8
@@ -762,7 +762,9 @@ do
     assert(arrow.color[2]>.7 and arrow.color[3]<.4 and not arrow.angle)
     assert(mark.width==24 and mark.height==24 and mark.point[1]=='RIGHT')
     assert(bar.textures[1].atlas=='gamepad-footer-slot-bg' and bar.textures[2].atlas=='gamepad-footer-slot-frameneutral')
-    assert(bar.height==44 and bar.width==35+bar.caption:GetStringWidth()+bar.note:GetStringWidth())
+    assert(bar.height==64 and bar.width==20+math.max(bar.caption:GetStringWidth(),bar.note:GetStringWidth()))
+    assert(bar.caption.point[1]=='TOP' and bar.caption.point[4]==0 and bar.note.point[3]=='BOTTOM')
+    assert(bar.note.point[4]==-bar.note:GetStringWidth()/2 and bar.note.point[5]==22)
     assert(bar.point[1]=='BOTTOM' and near(bar.point[4],360) and near(bar.point[5],272))
     local function status(text)
         local current=bar.labels[1].text
@@ -1002,20 +1004,21 @@ do
             local oldPrompt,oldTexture=InputPromptMixin,InputIconTextureMixin
             InputPromptMixin,InputIconTextureMixin={},{}
             iconsChanged()
-            local x=10+bar.caption:GetStringWidth()
+            local x=0
             for i,key in ipairs({'PADDLEFT','PADDRIGHT','PADDUP','PADDDOWN'})do
                 local p=bar.prompts[i]
                 assert(p.parent==bar and p.shown and p.key==key and p.text==({'密语','邀请','屏蔽','举报'})[i])
-                assert(p.point[1]=='LEFT' and p.point[4]==x+15 and p.height==24)
+                assert(p.point[1]=='LEFT' and p.point[3]=='BOTTOM' and p.point[5]==22 and p.height==24)
+                assert(p.point[4]==bar.prompts[1].point[4]+x)
                 x=x+15+p.width
             end
-            assert(bar.width==x+10 and bar.height==44 and not bar.note.shown)
+            assert(bar.prompts[1].point[4]==-(x-15)/2 and bar.width==x-15+20 and bar.height==64 and not bar.note.shown)
             local first,n=bar.prompts[1],#frames
             full=true;blocked();full=false;hint('队伍已满')
             for _,p in ipairs(bar.prompts)do assert(not p.shown)end
             tick(42);assert(not bar.note.shown and first.shown and #frames==n and padLive())
             InputPromptMixin,InputIconTextureMixin=oldPrompt,oldTexture;iconsChanged()
-            print('PASS: native bag footer spacing, one-line layout, prompt reuse and temporary feedback')
+            print('PASS: native bag footer with centered name above actions, prompt reuse and temporary feedback')
         end
         -- Neither mapped button state nor another button can send.
         r3=true;sample();sample(.65);r3=false;sample();guard.scripts.OnClick(guard,'RightButton',true)
@@ -1977,7 +1980,11 @@ do
     assert(plate.textures[1].atlas=='gamepad-footer-slot-bg' and plate.textures[2].atlas=='gamepad-footer-slot-frameneutral')
     local label=plate.labels[1]
     local function hidden()assert(not plate.shown and label:GetText()=='')end
-    local function visible(s)assert(plate.shown and label:GetText()==s,label:GetText())end
+    local function visible(s)
+        assert(plate.shown and label:GetText()==s,label:GetText())
+        assert(plate.caption.point[1]=='TOP' and plate.note.point[3]=='BOTTOM')
+        assert(plate.width==math.max(label:GetStringWidth(),plate.note:GetStringWidth())+20)
+    end
     local function event(e,id)assert(listener.events[e]);listener.scripts.OnEvent(listener,e,id)end
     selectRow(81);hidden();assert(lookups==0)
     selected={};parent.selectedTab=2;browser:Show();hidden()
@@ -2179,3 +2186,4 @@ do
 end
 
 assert(loadfile('tests/friends.lua'))(addonName,widget,frames)
+assert(loadfile('tests/radial.lua'))(addonName,addon,methods)

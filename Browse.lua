@@ -235,7 +235,8 @@ local function makeFooter(owner, anchor)
     end
     bar.caption = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     bar.caption:SetWordWrap(false)
-    bar.caption:SetPoint("LEFT", bar, "LEFT", 10, 0)
+    bar.caption:SetJustifyH("CENTER")
+    bar.caption:SetPoint("TOP", bar, "TOP", 0, -9)
     bar.note = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     bar.note:SetWordWrap(false)
     bar.prompts = {}
@@ -246,13 +247,12 @@ local function textWidth(font)
     return math.ceil(font:GetStringWidth() or 0)
 end
 
--- Keep the stock 10px margins, 24px inputs and 15px prompt spacing. Reuse
--- each visual slot; names and feedback can change without allocating frames.
+-- Center the name and controls independently. The wider row sets the width;
+-- a long name must not push the buttons sideways or widen the bar by its sum.
 local function renderFooter(bar, who, actions, message)
     who = who or ""
     if bar.caption:GetText() ~= who then bar.caption:SetText(who) end
-    local x = 10 + textWidth(bar.caption)
-    local count = 0
+    local count, rowWidth = 0, 0
     if actions and InputPromptMixin and InputIconTextureMixin then
         for i, action in ipairs(actions) do
             local prompt = bar.prompts[i]
@@ -268,10 +268,8 @@ local function renderFooter(bar, who, actions, message)
                 prompt:SetPromptText(action[2])
                 prompt.caption = action[2]
             end
-            prompt:ClearAllPoints()
-            prompt:SetPoint("LEFT", bar, "LEFT", x + 15, 0)
             prompt:Show()
-            x = x + 15 + prompt:GetWidth()
+            rowWidth = rowWidth + (i > 1 and 15 or 0) + prompt:GetWidth()
             count = i
         end
     elseif actions then
@@ -290,12 +288,20 @@ local function renderFooter(bar, who, actions, message)
     local note = bar.note
     if note:GetText() ~= (message or "") then note:SetText(message or "") end
     note:SetShown(message ~= nil)
+    if message then rowWidth = rowWidth + (count > 0 and 15 or 0) + textWidth(note) end
+    local nameHeight = math.max(16, math.ceil(query(bar.caption.GetStringHeight, bar.caption) or 0))
+    bar:SetSize(math.max(textWidth(bar.caption), rowWidth) + 20, nameHeight + 48)
+    local x = -rowWidth / 2
+    for i=1,count do
+        local prompt = bar.prompts[i]
+        prompt:ClearAllPoints()
+        prompt:SetPoint("LEFT", bar, "BOTTOM", x, 22)
+        x = x + prompt:GetWidth() + 15
+    end
     if message then
         note:ClearAllPoints()
-        note:SetPoint("LEFT", bar, "LEFT", x + 15, 0)
-        x = x + 15 + textWidth(note)
+        note:SetPoint("LEFT", bar, "BOTTOM", x, 22)
     end
-    bar:SetSize(x + 10, 44)
 end
 
 local directions = {
