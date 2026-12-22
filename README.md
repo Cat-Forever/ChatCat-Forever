@@ -16,15 +16,6 @@
 
 **更新已有的 ChatCat**：替换整个 `AddOns/ChatCat` 文件夹即可。保留 `WTF` 下的存档，原有设置和最近密语会继续使用。旧版固定好友名单保留在存档中，但不再参与排序。
 
-<details>
-<summary>从 PadPilotVoiceWheel 迁移设置</summary>
-
-1. 完全退出游戏，将旧的 `PadPilotVoiceWheel` 目录移出 `Interface/AddOns`，不要同时启用两份插件。
-2. 安装 ChatCat，首次启动前，在 `_forever_/WTF/Account/<账号>/SavedVariables/` 中将 `PadPilotVoiceWheel.lua` **复制**为 `ChatCat.lua`。保留原文件作备份；若已有 `ChatCat.lua`，不要覆盖。
-3. 插件沿用 `GamepadChatWheelDB`，无需修改文件内容。重新启动客户端并启用 ChatCat。
-
-</details>
-
 ## 按键速查
 
 **按下右摇杆就是 R3。** 短按在松开时生效。长按约 0.4 秒进入浏览，松开后再长按一次即可返回。
