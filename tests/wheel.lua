@@ -1968,8 +1968,8 @@ do
     print('PASS: Group Browser nameplate follows selected solo/leader, tab and window visibility, delayed names, delisting and protected data without input bindings')
 end
 
--- .42: only the native finder button may open chat. Back must not fall
--- through to the finder's CloseButton when chat releases its gamepad focus.
+-- .43: the native finder button opens chat. Even when the finder is
+-- adjacent, leave Back and window switching entirely to the game.
 do
     local parent,browser=widget(),widget()
     local oldParent,oldBrowser,oldApi=LFGParentFrame,LFGBrowseFrame,C_LFGList
@@ -2009,9 +2009,8 @@ do
         local b=widget(id);b.key=key
         function b:GetName()return id end
         active[key]={isActive=true,set={name=manager.gamepadBindings.name}}
-        return b
     end
-    local prev,nextPanel=paging('PADLTRIGGER'),paging('PADRTRIGGER')
+    paging('PADLTRIGGER');paging('PADRTRIGGER')
     local unsafe=0
     local function forbidden()unsafe=unsafe+1;error('addon must not open/close/focus native UI from Lua')end
     send.Click,box.ClearFocus,box.SetFocus,manager.FocusFrame,chat.ClearGamepadFocus=forbidden,forbidden,forbidden,forbidden,forbidden
@@ -2028,17 +2027,13 @@ do
     local function disabled()assert(not next(mapped) and not plate.shown)end
     local function key(k,down)
         local binding=assert(mapped[k],k)
-        held[base+({PAD3=2,PAD4=3,PAD2=1})[k]]=down
+        held[base+({PAD3=2,PAD4=3})[k]]=down
         if binding==owner then owner.scripts.OnClick(owner,'LeftButton',down)
         elseif binding==send then
             if not down and send:IsEnabled() then
                 box.tell=results[chosen].leaderName;focus=true;tells[#tells+1]=box.tell
                 send.after(send,'LeftButton')
-            end
-        elseif binding==prev or binding==nextPanel then
-            if down then
-                assert(focus and manager.shownFrames[binding==prev and 1 or 2]==parent)
-                focus=false
+                disabled() -- X/Y released immediately, before the next update
             end
         elseif not down then
             assert(binding==refreshButton)
@@ -2047,7 +2042,7 @@ do
     end
     local function click(k)
         local old=mapped[k];key(k,true)
-        if mapped[k]==old then key(k,false) else held[base+({PAD3=2,PAD4=3,PAD2=1})[k]]=false end
+        if mapped[k]==old then key(k,false) else held[base+({PAD3=2,PAD4=3})[k]]=false end
         tick()
     end
     C_GamePad={ButtonBindingToIndex=function(k)return ({PAD3=2,PAD4=3})[k]end,
@@ -2060,11 +2055,9 @@ do
         function f:ClearBindings()assert(combat);mapped={} end
     end
     function SetOverrideBindingClick(f,priority,k,target,mouse)
+        if k~='PAD3' and k~='PAD4' then unsafe=unsafe+1;error('unexpected finder binding: '..k) end
         assert(not combat and f==owner and priority and not mapped[k] and mouse=='LeftButton')
-        if k=='PAD2' then assert(_G[target]==prev or _G[target]==nextPanel);assert(not next(mapped))
-        else
-            assert(k=='PAD3' or k=='PAD4');assert(_G[target]==owner or _G[target]==send or _G[target]==refreshButton)
-        end
+        assert(_G[target]==owner or _G[target]==send or _G[target]==refreshButton)
         if fail and next(mapped) then error('Y unavailable') end
         mapped[k]=_G[target];writes=writes+1
     end
@@ -2092,22 +2085,18 @@ do
     key('PAD3',true);key('PAD3',true);assert(#invites==1 and invites[1]=='雾凇 山月')
     selectID(21);disabled();assert(#tells==0);held[base+2]=false;tick()
     expect('PAD3','PAD4','密语队长');click('PAD3')
-    assert(not plate.shown and not mapped.PAD3 and not mapped.PAD4 and mapped.PAD2==prev)
-    assert(#tells==1 and tells[1]=='晚风 白露' and #invites==1)
-    click('PAD2');assert(not focus and parent.shown and browser.shown and chosen==21 and not mapped.PAD2)
+    disabled();assert(focus and #tells==1 and tells[1]=='晚风 白露' and #invites==1)
+    focus=false;tick() -- native window switch
+    assert(parent.shown and browser.shown and chosen==21 and unsafe==0)
     expect('PAD3','PAD4','密语队长')
-    manager.shownFrames={chat,parent};click('PAD3');assert(mapped.PAD2==nextPanel);click('PAD2')
-    assert(not focus and parent.shown and chosen==21 and unsafe==0)
-    manager.shownFrames={parent,chat};click('PAD3');box.tell='无关 玩家';tick();disabled();focus=false;tick()
-    manager.shownFrames={parent,widget(),chat};click('PAD3');disabled();focus=false;tick()
-    manager.shownFrames={parent,chat};active.PADLTRIGGER.set.name='other';click('PAD3');disabled();focus=false;tick()
-    active.PADLTRIGGER.set.name=manager.gamepadBindings.name
+    manager.shownFrames={chat,parent};click('PAD3');disabled();assert(focus and unsafe==0)
+    box.tell='无关 玩家';tick();disabled();focus=false;tick()
     focus=true;box.tell=results[21].leaderName;tick();disabled();focus=false;tick() -- unrelated chat
-    click('PAD3');assert(mapped.PAD2==prev);menu=true;tick();disabled();menu=false;focus=false;tick()
+    click('PAD3');menu=true;tick();disabled();menu=false;focus=false;tick()
     click('PAD3');combat=true;driver(owner,'combat');event('PLAYER_REGEN_DISABLED');disabled()
     focus=false;combat=false;event('PLAYER_REGEN_ENABLED');expect('PAD3','PAD4','密语队长')
     click('PAD3');browser:Hide();disabled();focus=false;browser:Show();expect('PAD3','PAD4','密语队长')
-    assert(unsafe==0);print('PASS: X uses native whisper and B returns to adjacent finder both ways, with no direct chat, close or focus calls')
+    assert(unsafe==0);print('PASS: native whisper releases X/Y and leaves B and LT/RT untouched for either finder position')
     style='Shapes';event('GAME_PAD_ACTIVE_CHANGED',true);expect('PAD3','PAD4','密语队长')
     click('PAD4');disabled();assert(refreshes==1 and not listener.scripts.OnUpdate)
     browser.searching=false;selectID(10);style='Reverse';event('GAME_PAD_CONFIGS_CHANGED')
@@ -2132,7 +2121,7 @@ do
     selectID(nil);disabled();fail=true;selectID(10);assert(not next(mapped) and not hint:GetText():find('邀请玩家'))
     before=writes;tick();tick();assert(writes==before)
     fail=false;selectID(nil);selectID(10);expect('PAD3','PAD4','邀请玩家')
-    event('PLAYER_LEAVING_WORLD');disabled();assert(not next(padBinds) and not binding and clears>0)
+    event('PLAYER_LEAVING_WORLD');disabled();assert(not next(padBinds) and not binding and clears>0 and unsafe==0)
     LFGParentFrame,LFGBrowseFrame,C_LFGList=oldParent,oldBrowser,oldApi
     hooksecurefunc,ChatFrameUtil,C_PartyInfo,C_GamePad=oldHook,oldChat,oldParty,oldGP
     SetOverrideBindingClick,ClearOverrideBindings,RegisterStateDriver=oldSet,oldClear,oldDriver
