@@ -117,7 +117,8 @@ local function tick(w) if w.scripts.OnUpdate then w.scripts.OnUpdate(w,.1) end e
 local function event(w,e,...)assert(w.events[e]);w.scripts.OnEvent(w,e,...)end
 local function inactive(plate)assert(not plate.shown and not next(mapped))end
 local function shown(plate,parent,who,x,y)
-    assert(plate.shown and plate.point[1]=='TOPLEFT' and plate.point[2]==parent and plate.point[3]=='TOPRIGHT' and plate.point[4]>0)
+    assert(plate.shown and plate.point[1]=='BOTTOMLEFT' and plate.point[2]==parent and plate.point[3]=='BOTTOMRIGHT')
+    assert(plate.point[4]==8 and plate.point[5]==6)
     assert(plate.labels[1].text==who,plate.labels[1].text)
     assert(mapped[x] and not mapped.PAD2 and not mapped.PADLTRIGGER and not mapped.PADRTRIGGER)
     local hint=plate.labels[2].text

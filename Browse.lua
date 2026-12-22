@@ -215,14 +215,27 @@ function B.MenuOpen()
     return manager and query(manager.IsAnyMenuOpen, manager)
 end
 
--- Resolve the person, not a formatted chat string. The row pins the sender;
--- markup, channel decorations, body links and guessed realms are never targets.
-local controls = "|cffffd477←|r 密语    |cffffd477→|r 邀请    |cffffd477↑|r 屏蔽    |cffffd477↓|r 举报"
+-- Use the same native 20px button art in the chat, finder and friends HUDs.
+local function buttonIcon(key)
+    local icons = InputIconTextureSetUtility
+    local atlas = query(icons and icons.GetNormalActiveInputIconButtonTexture, key)
+    if type(atlas) == "string" and atlas ~= "" then return "|A:" .. atlas .. ":20:20|a" end
+end
+local function updateControls()
+    if not view then return end
+    view.controls = (buttonIcon(GAMEPAD_DPAD_LEFT or "PADDLEFT") or "|cffffd477←|r") .. " 密语    "
+        .. (buttonIcon(GAMEPAD_DPAD_RIGHT or "PADDRIGHT") or "|cffffd477→|r") .. " 邀请    "
+        .. (buttonIcon(GAMEPAD_DPAD_TOP or "PADDUP") or "|cffffd477↑|r") .. " 屏蔽    "
+        .. (buttonIcon(GAMEPAD_DPAD_BOTTOM or "PADDDOWN") or "|cffffd477↓|r") .. " 举报"
+    if not view.hintTime then hint:SetText(view.controls) end
+end
 local function feedback(v, text)
     if not v or view ~= v then return end
     v.hintTime = text and 2 or nil
-    hint:SetText(text or controls)
+    hint:SetText(text or v.controls)
 end
+-- Resolve the person, not a formatted chat string. The row pins the sender;
+-- markup, channel decorations, body links and guessed realms are never targets.
 -- Explicitly legacy clients only: Name-Realm, not FirstName LastName.
 local function character(s)
     s = name(s)
@@ -556,7 +569,10 @@ local function makeHUD()
     title = label(11, "GameFontNormalLarge")
     title:SetTextColor(1, .83, .46)
     hint = label(-11, "GameFontHighlightSmall")
-    hint:SetText(controls)
+    local manager = InputDeviceIconSetManager
+    if manager and manager.RegisterActiveInputDeviceIconSetUpdatedCallback then
+        manager:RegisterActiveInputDeviceIconSetUpdatedCallback(updateControls, panel)
+    end
 end
 
 -- Snapshot screen coordinates only. Do not reparent native font strings or
@@ -901,7 +917,7 @@ function B.Start(edit, onPanel)
     if not panel then makeHUD() end
     B.RestoreScrolling()
     view = { frame = frame, edit = edit, onPanel = onPanel }
-    feedback(view)
+    updateControls()
     lockScroll(view)
     refresh(view)
     return true
@@ -976,7 +992,7 @@ do
         plate:EnableMouse(false)
         plate:SetSize(384, 64)
         if onRight then
-            plate:SetPoint("TOPLEFT", parent, "TOPRIGHT", 8, -6)
+            plate:SetPoint("BOTTOMLEFT", parent, "BOTTOMRIGHT", 8, 6)
         else
             plate:SetPoint("TOP", parent, "BOTTOM", 0, -6)
         end
@@ -1037,10 +1053,9 @@ do
     end
     local function glyph(key, style, fallback)
         local manager = InputDeviceIconSetManager
-        local icons = InputIconTextureSetUtility
         if query(manager and manager.GetActiveInputDeviceIconSet, manager) == style then
-            local atlas = query(icons and icons.GetNormalActiveInputIconButtonTexture, key)
-            if type(atlas) == "string" and atlas ~= "" then return "|A:" .. atlas .. ":20:20|a" end
+            local icon = buttonIcon(key)
+            if icon then return icon end
         end
         if style == "Shapes" then fallback = key == left and "□" or "△" end
         return "|cffffd477" .. fallback .. "|r"

@@ -751,7 +751,12 @@ do
     end
     r3=false;poll();local origBinds=binds;local oldFrames=#frames
     r3=true;sample();sample(.32);assert(not hub.shown and not B.Active())
+    local iconsChanged,oldIconManager=nil,InputDeviceIconSetManager
+    InputDeviceIconSetManager={RegisterActiveInputDeviceIconSetUpdatedCallback=function(_,callback,owner)
+        assert(not iconsChanged and owner==frames[oldFrames+2]);iconsChanged=callback
+    end}
     sample(.09);assert(B.Active() and not hub.shown and w.alpha==0)
+    InputDeviceIconSetManager=oldIconManager
     local mark,bar=frames[oldFrames+1],frames[oldFrames+2]
     local arrow=mark.textures[1]
     assert(#mark.textures==1 and arrow.atlas=='gamepad-largecursor-white' and arrow.color[1]==1)
@@ -971,6 +976,28 @@ do
             edit.tell='原对象-甲服';edit.kind='WHISPER';draft()
         end
         start('小白',601,'CHAT_MSG_PARTY_LEADER','Player-2-55')
+        do
+            local oldIcons=InputIconTextureSetUtility
+            local style,reads='Letters',0
+            InputIconTextureSetUtility={GetNormalActiveInputIconButtonTexture=function(key)
+                reads=reads+1
+                if style=='Missing' and key=='PADDUP' then return nil end
+                return style..'-'..key
+            end}
+            local function checkIcons()
+                local expected=('|A:%s-PADDLEFT:20:20|a 密语    |A:%s-PADDRIGHT:20:20|a 邀请    '
+                    ..'|A:%s-PADDUP:20:20|a 屏蔽    |A:%s-PADDDOWN:20:20|a 举报'):format(style,style,style,style)
+                assert(bar.labels[2].text==expected,bar.labels[2].text)
+                assert(padLive() and mark.shown and bar.shown)
+            end
+            iconsChanged();checkIcons();tick(3);assert(reads==4)
+            style='Shapes';iconsChanged();checkIcons()
+            full=true;blocked();full=false;hint('队伍已满')
+            style='Reverse';iconsChanged();hint('队伍已满');tick(42);checkIcons()
+            style='Missing';iconsChanged();hint('↑|r 屏蔽');hint('Missing-PADDDOWN:20:20|a 举报')
+            InputIconTextureSetUtility=oldIcons;iconsChanged();hint('←|r 密语')
+            print('PASS: native D-pad glyph order, 20px sizing, layout changes, feedback expiry and per-direction fallback')
+        end
         -- Neither mapped button state nor another button can send.
         r3=true;sample();sample(.65);r3=false;sample();guard.scripts.OnClick(guard,'RightButton',true)
         assert(#invited==0 and B.Active())

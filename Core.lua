@@ -1,7 +1,7 @@
 -- ChatCat session and persisted preferences. Keep the old SavedVariables key
 -- so upgrading doesn't need to touch the user's WTF folder.
 local packageName, addon = ...
-addon.VERSION = '1.0.0-zhCN.44'
+addon.VERSION = '1.0.0-zhCN.45'
 addon.art = 'Interface\\AddOns\\' .. packageName .. '\\Textures\\'
 local host = CreateFrame('Frame')
 local function preferences()
