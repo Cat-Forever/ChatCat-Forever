@@ -21,19 +21,23 @@ local app={art=base.art,channels=base.channels,Favorites=base.Favorites,Drag=bas
 assert(loadfile('Wheel.lua'))(addonName..'Test',app)
 local first=#frames+1
 local oldCreate,oldIcon,oldManager=CreateFrame,InputIconTextureMixin,InputDeviceIconSetManager
-local exitIcon
-InputIconTextureMixin,InputDeviceIconSetManager={},{}
+local oldPrompt,exitIcon,footer=InputPromptMixin
+InputIconTextureMixin,InputDeviceIconSetManager,InputPromptMixin={},{},{}
 function CreateFrame(kind,id,parent,template)
     local frame=oldCreate(kind,id,parent,template)
     if template=='InputIconTextureFrameTemplate' then
         exitIcon=frame
         function frame:SetInputKey(key) self.key=key end
+    elseif template=='InputPromptOneIconWithTextTemplate' then
+        footer=frame
     end
     return frame
 end
 app.InitializeWheel();app.ShowWheel(nil,true)
-CreateFrame,InputIconTextureMixin,InputDeviceIconSetManager=oldCreate,oldIcon,oldManager
+CreateFrame,InputIconTextureMixin,InputDeviceIconSetManager,InputPromptMixin=oldCreate,oldIcon,oldManager,oldPrompt
 local w=app.wheel
+assert(footer.parent==w and footer.shown and footer.key=='PADRSTICK' and footer.text=='短按编辑 · 长按浏览')
+assert(footer.point[2].atlas=='gamepad-radial-menu-bottomtext' and footer.point[4]==0 and footer.point[5]==0)
 local function point(deg)
     local a=math.rad(deg)
     w.scripts.OnGamePadStick(w,'Camera',math.cos(a),math.sin(a),1)
@@ -130,7 +134,8 @@ print('PASS: both overlay rectangles cover every corner, all nine directions and
 local hub
 for i=first,#frames do if frames[i].deleteGlow then hub=frames[i] end end
 assert(hub and not hub.plate and hub.deleteLabel.text=='删除' and hub.clearLabel.text=='清空')
-assert(exitIcon.key=='PADRSTICK' and exitIcon.point[2]==hub and hub.exitLabel.text=='退出')
+assert(exitIcon.key=='PADRSTICK' and exitIcon.point[2]==hub and exitIcon.point[4]==0 and exitIcon.point[5]==0)
+assert(#hub.labels==2,'only delete and clear have captions')
 assert(hub.deleteLabel.point[5]>0 and hub.clearLabel.point[5]==-hub.deleteLabel.point[5])
 local faceCount=0
 for _,t in ipairs(hub.textures)do
@@ -158,11 +163,12 @@ local function checkEdit(sign)
     if sign==0 then assert(#shown==0);return end
     checkOverlay(shown,lit,90*sign,180,154/480)
 end
-app.ShowWheel(box,false);tap();assert(hub.shown);checkEdit(0)
+app.ShowWheel(box,false);tap();assert(hub.shown and not footer.shown);checkEdit(0)
 point(90);checkEdit(1);assert(box.value=='保留字');reset();checkEdit(0);assert(box.value=='保留')
 point(-90);checkEdit(-1);point(0);checkEdit(0);reset();assert(box.value=='保留')
 point(-90);checkEdit(-1);reset();checkEdit(0);assert(box.value=='')
-tap();assert(not hub.shown)
+tap();assert(not hub.shown and footer.shown)
+print('PASS: native R3 footer and centered editor icon without exit text')
 local artCount=#hub.textures
 nextPage();tap();assert(hub.shown and #hub.textures==artCount)
 point(90);checkEdit(1);reset();tap();assert(not hub.shown)

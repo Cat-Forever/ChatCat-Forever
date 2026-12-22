@@ -5,9 +5,10 @@ local wheel, background, header, footer, footerBackground, editHub, centerHint
 local slots, indicators, dialCount = {}, {}, nil
 local activeEditBox, selected, editChoice, editMode, currentPage, renderedPage
 local stickCentered, stickArmed = true, false
-local r3Held, r3Elapsed, r3WasDown, r3Consumed, latestReady = 0, 0, false, false, false
+local r3Gesture, r3Started, r3Held, r3Elapsed = nil, nil, 0, 0
 local r3WaitForRelease, r3Resolved, r3Index = true, false, nil
 local R3_HOLD, R3_POLL_INTERVAL = .4, .045
+local R3_KEY = GAMEPAD_STICK_RIGHT_PRESS or 'PADRSTICK'
 local sin, cos, rad = math.sin, math.cos, math.rad
 local pageCount = {CHANNELS=9, WHISPERS=9, COMMANDS=8}
 local titles = {CHANNELS='聊天频道', COMMANDS='常用页', WHISPERS='密语'}
@@ -396,14 +397,13 @@ local function makeEditor()
         disc.deleteLabel = caption('↑ 删除',36)
         disc.clearLabel = caption('↓ 清空',-36)
     end
-    if not disc.plate and InputIconTextureMixin and InputDeviceIconSetManager then
+    if InputIconTextureMixin and InputDeviceIconSetManager then
         local icon = CreateFrame('Frame',nil,disc,'InputIconTextureFrameTemplate')
         icon:SetSize(20,20)
-        icon:SetPoint('CENTER',disc,'CENTER',0,7)
-        icon:SetInputKey(GAMEPAD_STICK_RIGHT_PRESS or 'PADRSTICK')
-        disc.exitLabel = caption('退出',-12,'GameFontNormalSmall')
+        icon:SetPoint('CENTER',disc,'CENTER',0,0)
+        icon:SetInputKey(R3_KEY)
     else
-        disc.exitLabel = caption('R3 退出',0,'GameFontNormalSmall')
+        caption('R3',0,'GameFontNormalSmall')
     end
     return disc
 end
@@ -513,7 +513,7 @@ local function ReadButtons(gp)
     if not gp or type(gp.GetDeviceMappedState) ~= "function" or type(gp.ButtonBindingToIndex) ~= "function" then return end
     if not r3Resolved then
         r3Resolved = true
-        r3Index = ButtonIndex(gp, "PADRSTICK")
+        r3Index = ButtonIndex(gp, R3_KEY)
     end
     local ok, state = pcall(gp.GetDeviceMappedState)
     if ok and type(state) == "table" and type(state.buttons) == "table" then return state.buttons end
@@ -531,7 +531,7 @@ local function ReleasePad()
 end
 
 local function StopBrowsing()
-    stickArmed, latestReady = false, false
+    stickArmed = false
     Browse.Stop()
     wheel:SetAlpha(1)
 end
@@ -557,7 +557,7 @@ local function PadClick(_, button, down)
     if padHeld[button] then return end
     local busy = next(padHeld) ~= nil
     padHeld[button] = true
-    if busy or r3WasDown or r3WaitForRelease or (InCombatLockdown and InCombatLockdown()) then return end
+    if busy or r3Gesture or r3WaitForRelease or (InCombatLockdown and InCombatLockdown()) then return end
     stickArmed = false
     local ok, applied = pcall(action.run)
     if not ok then
@@ -623,7 +623,6 @@ local function OpenBrowse()
 end
 local function StartBrowsing()
     if addon.db.diagnosticVisualOnly then return end
-    latestReady = false
     if not OpenBrowse() then return end
     editMode, editChoice, stickArmed = false, nil, false
     selected = ConfirmedSlot()
@@ -632,17 +631,42 @@ local function StartBrowsing()
     RefreshEditHUD()
 end
 
--- Consume the physical and sampled R3 edges together. R3 never dispatches
--- a player action, never closes browsing, and never follows later messages.
-local function GoLatest()
-    if not latestReady or not Browse.Active() then return end
-    latestReady, r3WasDown, r3Consumed, stickArmed = false, true, true, false
-    if not pcall(Browse.Latest) then BrowseFailed() end
+-- Remember where the press began. A hold changes modes only once, and its
+-- release must not trigger the short action of the newly visible mode.
+local function BeginR3()
+    r3Started, r3Held, stickArmed = GetTime and GetTime(), 0, false
+    if Browse.Active() then
+        r3Gesture = 'browse'
+        return
+    end
+    r3Gesture, editChoice = 'wheel', nil
+    selected = not editMode and ConfirmedSlot() or nil
+    if needsContacts then addon.RefreshWhisperPage() else RefreshVisuals() end
+    RefreshEditHUD()
+end
+
+local function ResolveR3(pressed, dt)
+    if not r3Gesture or r3Gesture == 'consumed' then return end
+    -- Include the release sample even when the threshold falls between polls.
+    r3Held = r3Started and GetTime() - r3Started or r3Held + dt
+    local held = r3Held + .00001 >= R3_HOLD
+    if pressed and not held then return end
+    local browsing = r3Gesture == 'browse'
+    r3Gesture = 'consumed'
+    if browsing ~= Browse.Active() then return end
+    if held then
+        if browsing then StopBrowsing() else StartBrowsing() end
+    elseif browsing then
+        if not pcall(Browse.Latest) then BrowseFailed() end
+    else
+        ToggleEditMode()
+    end
 end
 
 -- R3 is normally also a ping. Capture just its unmodified binding while the
 -- native chat edit box is focused. Outside browse the guard remains inert.
--- Tap/hold outside browse is unchanged. Only D-pad clicks act on players.
+-- Capture browse taps shorter than a poll. The poll also handles controllers
+-- that only report mapped state, and rearms R3 once it observes release.
 -- Keep the secure owner separate so the wheel itself can hide in combat.
 local r3Guard, r3Bound
 local guardName = addonName .. "R3Guard"
@@ -653,8 +677,8 @@ local function CreateR3Guard()
     guard:SetScript("OnClick", function(self, button, down)
         if button ~= "LeftButton" or not r3Bound or r3WaitForRelease or not Browse.Active()
             or not wheel:IsShown() or addon.preview or (InCombatLockdown and InCombatLockdown()) then return end
-        if down == false then latestReady = true; return end
-        if down then GoLatest() end
+        if down and not r3Gesture then BeginR3()
+        elseif down == false then ResolveR3(false, r3Elapsed) end
     end)
     guard:SetAttribute("_onstate-combat", [[
         if newstate == "combat" then self:ClearBindings() end
@@ -680,7 +704,7 @@ local function ReserveR3()
         if not ok then return end
         r3Guard = guard
     end
-    local ok, result = pcall(SetOverrideBindingClick, r3Guard, true, "PADRSTICK", guardName, "LeftButton")
+    local ok, result = pcall(SetOverrideBindingClick, r3Guard, true, R3_KEY, guardName, "LeftButton")
     r3Bound = ok and result ~= false
 end
 
@@ -788,7 +812,7 @@ local function PollTabs(dock, gp, buttons, base)
     local chat = activeEditBox.chatFrame
     local l, r = leftIndex + base, rightIndex + base
     local lb, rb = buttons[l], buttons[r]
-    if type(lb) ~= "boolean" or type(rb) ~= "boolean" or (lb and rb) or r3WasDown
+    if type(lb) ~= "boolean" or type(rb) ~= "boolean" or (lb and rb) or r3Gesture
         or (chat.IsGamepadMenuOpen and chat:IsGamepadMenuOpen()) or Browse.MenuOpen() then
         ReleaseTabs()
         return
@@ -850,44 +874,21 @@ function addon.PollR3(elapsed)
     local pressed = buttons and r3Index and buttons[r3Index + base]
     if type(pressed) ~= "boolean" then
         if Browse.Active() then StopBrowsing() end
-        r3WasDown, r3WaitForRelease = false, true
+        r3Gesture, r3WaitForRelease = nil, true
         ReleaseR3()
         return
     end
-    -- Include the release sample: the 400ms boundary may fall between polls.
-    -- Decide exactly once per press, even if browsing is unavailable.
-    if r3WasDown and not r3Consumed and not Browse.Active() then
-        r3Held = r3Held + dt
-        if r3Held + 0.00001 >= R3_HOLD then
-            r3Consumed = true
-            StartBrowsing()
-        end
-    end
+    ResolveR3(pressed, dt)
     if pressed then
-        if r3WaitForRelease then return end
-        if not r3WasDown then
-            r3WasDown, r3Held, r3Consumed = true, 0, false
-            if Browse.Active() then
-                r3Consumed = true
-                GoLatest()
-                return
-            end
-            -- Disarm an in-flight command or destructive edit before waiting.
-            stickArmed, editChoice = false, nil
-            selected = not editMode and ConfirmedSlot() or nil
-            if needsContacts then addon.RefreshWhisperPage() else RefreshVisuals() end
-            RefreshEditHUD()
-        end
+        if not r3WaitForRelease and not r3Gesture then BeginR3() end
         return
     end
     -- Do not reserve a ping which was already pressed before opening chat.
     if r3WaitForRelease then ReserveR3() end
-    local r3Released = r3WasDown
-    if r3WasDown and not r3Consumed then ToggleEditMode() end
-    r3WasDown, r3WaitForRelease = false, false
+    local r3Released = r3Gesture ~= nil
+    r3Gesture, r3WaitForRelease = nil, false
     if r3Released and dock and buttons and activeEditBox and activeEditBox:HasFocus() then PollTabs(dock, gp, buttons, base) end
     if Browse.Active() then
-        latestReady = true
         local ok, keep = pcall(Browse.Update, dt)
         if not ok then BrowseFailed() elseif not keep then StopBrowsing() end
     end
@@ -945,7 +946,7 @@ local function onStick(_, key, dx, dy, strength)
     if not wheel:IsShown() then return end
     local length = type(strength)=='number' and strength or math.sqrt(dx*dx+dy*dy)
     local neutral = length <= .24
-    if r3WasDown then stickCentered = neutral; return end
+    if r3Gesture then stickCentered = neutral; return end
     if not addon.preview then
         if InCombatLockdown and InCombatLockdown() then addon.HideWheel(); return end
         local focusLost = not activeEditBox or not activeEditBox:HasFocus()
@@ -1024,8 +1025,8 @@ local function place()
     wheel.dragHub:EnableMouse(canDrag() == true)
 end
 local function resetGesture()
-    r3Index, r3Resolved, r3Elapsed, r3Held = nil, false, 0, 0
-    r3Consumed, r3WasDown, r3WaitForRelease, latestReady = false, false, true, false
+    r3Index, r3Resolved, r3Elapsed = nil, false, 0
+    r3Gesture, r3WaitForRelease = nil, true
     editMode, editChoice, stickArmed, stickCentered = false, nil, false, true
     whisperKey, needsContacts, selected = nil, false, nil
 end
@@ -1134,9 +1135,16 @@ function addon.InitializeWheel()
     centerHint:SetPoint('CENTER',background,'CENTER',0,0)
     footerBackground = banner('gamepad-radial-menu-bottomtext',-2)
     footerBackground:SetPoint('CENTER',wheel,'BOTTOM',0,-5)
-    footer = Text('GameFontNormal',210,28)
+    local hint = '短按编辑 · 长按浏览'
+    if InputPromptMixin and InputIconTextureMixin and InputDeviceIconSetManager then
+        footer = CreateFrame('Frame',nil,wheel,'InputPromptOneIconWithTextTemplate')
+        footer:SetPromptInputIconKey(1,R3_KEY)
+        footer:SetPromptText(hint)
+    else
+        footer = Text('GameFontNormal',210,28)
+        footer:SetText('R3 '..hint)
+    end
     footer:SetPoint('CENTER',footerBackground,'CENTER',0,0)
-    footer:SetText('R3 短按编辑 · 长按浏览')
     editHub = makeEditor()
     makePreviewHandle()
     for _, key in ipairs({'CHANNEL_UI_UPDATE','GROUP_ROSTER_UPDATE','PLAYER_GUILD_UPDATE',

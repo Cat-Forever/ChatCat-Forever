@@ -583,6 +583,7 @@ end
 assert(footer and footer.text=='R3 短按编辑 · 长按浏览' and footer.shown)
 assert(hub and not hub.shown and footerArt.shown)
 assert(hub.clearLabel.text=='↓ 清空' and hub.deleteLabel.text=='↑ 删除')
+assert(#hub.labels==3 and hub.labels[3].text=='R3' and hub.labels[3].point[5]==0)
 assert(hub.point[2]==face and hub.point[4]==0 and hub.point[5]==0)
 local function pressR3()
     r3=false; addon.PollR3(.1); r3=true
@@ -844,7 +845,9 @@ do
     a.navInfo.currentScrollFrame=a
     -- Boundary on release, not on a down sample. Never toggle the editor.
     r3=true;sample();sample(.35);r3=false;sample(.05);assert(B.Active() and not hub.shown)
-    exitBrowse();draft()
+    r3=true;sample();sample(.35);assert(B.Active());r3=false;sample(.05)
+    assert(not B.Active() and w.shown and w.alpha==1 and not hub.shown and binding==guard)
+    assert(not mark.shown and not bar.shown and not next(padBinds) and a.allowed);draft()
     -- Do not execute an armed command when pressing R3 or releasing the stick.
     choose(-90);checkPageDots(2);stick(-45);hold();stick(0,0);tick();draft()
     stick(-90);exitBrowse();stick(-45);stick(0,0);draft();checkPageDots(2)
@@ -860,6 +863,9 @@ do
     dock.selected=a;choose(180);tick();assert(a.offset==6 and not B.Active() and not mark.shown and w.alpha==1)
     b.entries={};b:render();dock.selected=b;hold();arrowOnly()
     pressR3();tick();arrowOnly();assert(not B.Whisper());draft()
+    r3=true;sample();sample(.4);assert(not B.Active() and not mark.shown and b.allowed)
+    sample(.7);r3=false;sample();assert(not hub.shown and w.alpha==1);draft();hold();arrowOnly()
+    print('PASS: hold R3 to exit on the release boundary or on an empty tab, without toggling edit')
     b:push('新记录',1);tick();status('新记录-甲服');selected(1)
     b.entries={};tick();arrowOnly();assert(not B.Whisper());draft();exitBrowse()
     b:push('新记录',1)
@@ -1021,14 +1027,32 @@ do
             InputPromptMixin,InputIconTextureMixin=oldPrompt,oldTexture;iconsChanged()
             print('PASS: native bag footer with centered name above actions, prompt reuse and temporary feedback')
         end
-        -- Neither mapped button state nor another button can send.
-        r3=true;sample();sample(.65);r3=false;sample();guard.scripts.OnClick(guard,'RightButton',true)
-        assert(#invited==0 and B.Active())
+        -- A mapped-only hold exits once. Neither a hold nor another button can send.
+        r3=true;sample();sample(.65);assert(not B.Active() and w.alpha==1 and f.allowed)
+        sample(.65);r3=false;sample();guard.scripts.OnClick(guard,'RightButton',true)
+        assert(#invited==0 and not B.Active() and not hub.shown and not next(padBinds));draft();hold()
         f:push('不同人-丙服',602);invite('小白-乙服');tick(2);selected(2)
         choose(180);choose(0);tick();selected(2);draft()
-        edge(true);sample();tick();selected(1);assert(B.Active() and f.offset==0 and not f.allowed)
-        f:push('再来的人',603);tick();edge(true);sample(.75);edge(false);tick();selected(2)
+        edge(true);sample();tick();selected(2);edge(true);edge(false);tick();selected(1)
+        assert(B.Active() and f.offset==0 and not f.allowed)
+        f:push('再来的人',603);tick();selected(2)
+        do
+            local oldTime,now,err=GetTime,100,calls.error
+            GetTime=function()return now end
+            edge(true);now=100.35;sample(.35);selected(2);assert(f.offset==1 and padLive())
+            key('PADDRIGHT',true);key('PADDRIGHT',false);edge(true);stick(-90)
+            now=100.4;edge(false) -- physical release before the next mapped sample
+            assert(not B.Active() and not bar.shown and not mark.shown and not next(padBinds))
+            assert(f.offset==1 and f.allowed and f.navInfo.currentScrollFrame==f and w.alpha==1)
+            tick();stick(-90);stick(0,0);checkPageDots(1);draft()
+            assert(not hub.shown and calls.error==err and binding==guard and #invited==1)
+            GetTime=oldTime
+        end
+        hold();tick();selected(2)
+        edge(true);sample(.75);assert(not B.Active() and f.offset==1)
+        edge(true);sample(.75);edge(false);tick();assert(not B.Active() and not hub.shown);hold();tick();selected(2)
         assert(#invited==1 and B.Active() and w.alpha==0);draft()
+        print('PASS: R3 guard and polling share tap/hold, preserve scroll and draft, ignore repeats and disarm the stick')
         invite('不同人-丙服');assert(#invited==2 and invited[2]=='不同人-丙服')
         invite('不同人-丙服')
         pressR3();tick();selected(1);assert(#invited==3 and B.Active());draft()
@@ -1254,7 +1278,7 @@ do
         BNGetFriendIndex,BNET_CLIENT_WOW,WOW_PROJECT_ID,BNIsSelf,CanGroupWithAccount,UnitName=oldIndex,oldProgram,oldProject,oldSelf,oldGroup,oldUnit
         FriendsFrame_ShowDropdown,FriendsFrame_ShowBNDropdown,Menu=unpack(oldMenus,1,3)
         C_ChatInfo.IsValidChatLine=nil;C_ChatInfo.GetChatLineSenderGUID=nil
-        print('PASS: .32 R3 latest without exit, vertical-only stick, scoped D-pad, no repeat, rollback of partial bindings, actor checks, BN, player and preserved draft')
+        print('PASS: R3 tap for latest, vertical-only stick, scoped D-pad, no repeat, rollback of partial bindings, actor checks, BN, player and preserved draft')
     end
     -- Exercise the independent, non-animated fallback if neither atlas is available.
     do
@@ -1845,6 +1869,11 @@ do
     choose(90);renderFrame(.016);assert(barFrame.labels[1].text=='自建甲-甲服' and markFrame.shown and near(markFrame.point[5],225))
     -- R3 latest still works immediately on custom tab after LB/RB switch.
     pressR3();renderFrame(.05);assert(barFrame.labels[1].text=='自建丙-甲服' and t4.offset==0 and markFrame.shown and B.Active())
+    -- Leaving browse keeps this same tab and re-arms both shoulders only on release.
+    r3=true;frame(.05);frame(.42);expectTabs(nil,nil)
+    assert(not B.Active() and t4.allowed and not markFrame.shown and not next(padBinds) and w.alpha==1)
+    r3=false;frame(.05);expectTabs(1,3);assert(dock.selected==t4 and not hub.shown)
+    enterBrowse();expectTabs(1,3)
     -- D-pad Left (Whisper) works on user-created tab after LB/RB switch (proving marker + markedKey are live) and returns to wheel on t4.
     local oldTell=t4.editBox.tell
     padGuard.scripts.OnClick(padGuard,'LeftButton',true);padGuard.scripts.OnClick(padGuard,'LeftButton',false)
