@@ -1657,7 +1657,15 @@ do
     local bindings,direct={},0
     local lb,rb='PADLSHOULDER','PADRSHOULDER'
     local function forbidden()direct=direct+1;error('add-on must not initiate native tab clicks or focus')end
-    local nav={}
+    -- Native typing focus and the gamepad's A/Send context are independent.
+    local nav={moves=0}
+    function nav:GetActiveFrame()return self.active end
+    function nav:GetCurrentButton()return self.button end
+    function nav:SetTargetButtonForFrame(frame,button)
+        self.moves=self.moves+1
+        assert(not combat and not menu and frame==self.active and button==frame.editBox and button:HasFocus())
+        self.button=button
+    end
     function nav:GetPanelInfo(frame,existingOnly)assert(existingOnly);return frame.navInfo end
     function nav:SetScrollFrameForFrame(frame,target)
         assert(not combat and (not target or target==frame))
@@ -1804,6 +1812,8 @@ do
 
     local function selectTab(n,dirty)
         dock.selected=tabs[n]
+        -- The new chat panel can be selected before its edit box becomes visible.
+        nav.active,nav.button=dock.selected,dock.selected
         for i,t in ipairs(tabs) do
             t.shown=(i==n)
             t.editBox.focused=(i==(shared and 1 or n))
@@ -1848,8 +1858,15 @@ do
         frame()
     end
 
-    -- 1) Enter browse mode on ChatFrame1, then RB through custom tabs: stay in browse mode & show arrow on every custom tab!
     r3=false;selectTab(1);poll();expectTabs(nil,2)
+    tap(rb);expectTabs(1,3)
+    assert(t4.editBox:HasFocus() and nav.button==t4.editBox and nav.moves==1,'RB must restore native A/Send, not just typing focus')
+    nav.button=t4;frame();frame();assert(nav.button==t4 and nav.moves==1,'do not fight manual navigation')
+    tap(lb);expectTabs(nil,2);assert(nav.button==t1.editBox and nav.moves==2)
+    selectTab(2);nav.active=widget();frame();assert(nav.moves==2,'do not steal another panel')
+    selectTab(1);nav.button=t1.editBox;frame();assert(nav.moves==2,'already selected')
+
+    -- Enter browse mode on ChatFrame1, then RB through custom tabs: stay in browse mode & show arrow on every custom tab!
     enterBrowse();assert(markFrame.shown and barFrame.labels[1].text=='综合乙-甲服')
     assert(not t1.allowed and not t1.navInfo.currentScrollFrame)
 
@@ -1875,10 +1892,14 @@ do
     r3=false;frame(.05);expectTabs(1,3);assert(dock.selected==t4 and not hub.shown)
     enterBrowse();expectTabs(1,3)
     -- D-pad Left (Whisper) works on user-created tab after LB/RB switch (proving marker + markedKey are live) and returns to wheel on t4.
-    local oldTell=t4.editBox.tell
+    local oldTell,oldText=t4.editBox.tell,t4.editBox.text
     padGuard.scripts.OnClick(padGuard,'LeftButton',true);padGuard.scripts.OnClick(padGuard,'LeftButton',false)
     assert(not B.Active() and w.alpha==1 and t4.editBox.kind=='WHISPER' and t4.editBox.tell=='自建丙')
-    t4.editBox.tell=oldTell
+    assert(t4.editBox.text==oldText and nav.button==t4.editBox,'browse reply must retain the native send context')
+    t4.editBox:SetText('打完字按A');frame()
+    assert(nav:GetCurrentButton()==nav:GetActiveFrame().editBox and nav.button.tell=='自建丙' and nav.button.text=='打完字按A')
+    t4.editBox.tell,t4.editBox.text=oldTell,oldText
+    print('PASS: LB/RB restores native A/Send once for the focused chat edit box, including a browse whisper after typing')
     -- Re-enter browse on custom tab ChatFrame4 directly: arrow shows immediately.
     enterBrowse();assert(B.Active() and markFrame.shown and barFrame.labels[1].text=='自建丙-甲服' and near(markFrame.point[5],165))
 

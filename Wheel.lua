@@ -740,8 +740,21 @@ local function ChatDock()
     return dock
 end
 
-local function RetargetBrowse()
-    if not Browse.Active() or (InCombatLockdown and InCombatLockdown()) or Browse.MenuOpen() then return false end
+-- Keyboard focus alone doesn't enable the native A/Send binding. The panel
+-- can pick a different navigation target before its edit box is visible.
+-- Use the same public SmartNavigation setter as the chat panel, once per
+-- handoff. Never reopen chat, change keyboard focus or bind A ourselves.
+local function RestoreTabCursor(frame, box)
+    local nav = SmartNavigation
+    if not nav or not nav.GetActiveFrame or not nav.GetCurrentButton or not nav.SetTargetButtonForFrame
+        or nav.isCursorSuspended or nav:GetActiveFrame() ~= frame or nav:GetCurrentButton() == box
+        or (box.IsVisible and not box:IsVisible()) then return end
+    nav:SetTargetButtonForFrame(frame, box)
+end
+
+-- Only browse continues in place. The ordinary wheel restarts on the new box.
+local function HandleTabHandoff()
+    if (InCombatLockdown and InCombatLockdown()) or Browse.MenuOpen() then return false end
     local oldChat = activeEditBox and activeEditBox.chatFrame
     if not oldChat or not oldChat.isDocked or oldChat.dock ~= GENERAL_CHAT_DOCK then return false end
     local box, dock = DockTarget(activeEditBox)
@@ -751,7 +764,10 @@ local function RetargetBrowse()
     if chat.IsGamepadMenuOpen and chat:IsGamepadMenuOpen() then return false end
     local target = dock.selected
     if not target or (target.IsVisible and not target:IsVisible()) then return false end
-    if target == Browse.Frame() and box == activeEditBox then return false end
+    if tabWindow and tabWindow ~= target and target.editBox == box then
+        pcall(RestoreTabCursor, target, box)
+    end
+    if not Browse.Active() or (target == Browse.Frame() and box == activeEditBox) then return false end
     ResetTabs()
     stickArmed = false
     Browse.Stop()
@@ -835,14 +851,14 @@ end
 function addon.PollR3(elapsed)
     if not wheel or not wheel:IsShown() or addon.preview then return end
     if not activeEditBox or not activeEditBox.HasFocus or not activeEditBox:HasFocus() then
-        if not RetargetBrowse() then
+        if not HandleTabHandoff() then
             addon.HideWheel() -- do not wait for the slower chat focus poll to release R3
             return
         end
     end
     local dock = ChatDock()
     if Browse.Active() and dock and ((tabWindow and tabWindow ~= dock.selected) or Browse.Frame() ~= dock.selected) then
-        RetargetBrowse()
+        HandleTabHandoff()
         dock = ChatDock()
     end
     if Browse.Active() and not pcall(Browse.PinViewport) then BrowseFailed(); return end
@@ -860,7 +876,7 @@ function addon.PollR3(elapsed)
         end
         if (tabWindow and tabWindow ~= dock.selected) or not activeEditBox:HasFocus() then
             -- Outside browse, switching tabs resets the wheel and disarms pending actions.
-            if not RetargetBrowse() then
+            if not HandleTabHandoff() then
                 addon.HideWheel()
                 return
             end
@@ -954,7 +970,7 @@ local function onStick(_, key, dx, dy, strength)
             and Browse.Frame() ~= GENERAL_CHAT_DOCK.selected
             and activeEditBox and activeEditBox.chatFrame and activeEditBox.chatFrame.dock == GENERAL_CHAT_DOCK
         if focusLost or dockChanged then
-            if RetargetBrowse() then
+            if HandleTabHandoff() then
                 stickCentered, stickArmed = neutral, false
                 return
             end
