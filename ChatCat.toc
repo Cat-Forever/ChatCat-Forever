@@ -1,11 +1,14 @@
 ## Interface: 16001
 ## Title: ChatCat
 ## IconTexture: Interface\AddOns\ChatCat\Textures\chatcat_icon.tga
-## Notes: 魔兽世界：无限手柄聊天轮盘。切换频道、密语和聊天标签，浏览发言，编辑语音草稿，提供队伍浏览器和好友列表快捷键。
+## Notes: Gamepad chat wheel for WoW: Forever. Switch channels, whisper, browse chat, edit drafts and use shortcuts in Friends and Group Browser.
+## Notes-zhCN: 魔兽世界：无限手柄聊天轮盘。切换频道、密语和聊天标签，浏览发言，编辑语音草稿，提供队伍浏览器和好友列表快捷键。
+## Notes-zhTW: 魔獸世界：無限手把聊天輪盤。切換頻道、密語和聊天分頁，瀏覽訊息、編輯草稿，提供隊伍瀏覽器和好友清單快捷鍵。
 ## Author: StudentWan
-## Version: 1.0.0-zhCN.50
+## Version: 1.0.0-zhCN.53
 ## SavedVariables: GamepadChatWheelDB
 
+Locale.lua
 Core.lua
 Commands.lua
 Browse.lua

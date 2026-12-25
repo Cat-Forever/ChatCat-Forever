@@ -52,6 +52,7 @@ function methods:SetMaxLetters() end
 function methods:ClearFocus() end
 function methods:IsVisible() return self.shown end
 function UnitGUID() return 'TestGUID' end
+function GetLocale() return 'zhCN' end
 function GetNormalizedRealmName() return '甲服' end
 function RegionalUniqueNamesEnabled() return false end -- legacy compatibility fixtures
 function methods:SetShown(v) self.shown=v end
@@ -60,6 +61,7 @@ function methods:Show() self.shown=true; if self.scripts.OnShow then self.script
 function methods:Hide() self.shown=false; if self.scripts.OnHide then self.scripts.OnHide(self) end end
 function methods:SetRotation(r) self.angle=r end
 function methods:SetAlpha(a) self.alpha=a end
+function methods:GetAlpha() return self.alpha or 1 end
 function methods:SetTexCoord(...) self.uv={...} end
 function methods:SetDesaturated(v) self.dim=v end
 function methods:AddMaskTexture(t)
@@ -103,11 +105,18 @@ local binds, clears, blockedWrites = 0, 0, 0
 local padGuard, padState, padBinds, failRight=nil,nil,{},false
 local padMap={PADDLEFT='LeftButton',PADDRIGHT='RightButton',PADDUP='MiddleButton',PADDDOWN='Button4'}
 local function padLive()for k,button in pairs(padMap)do if padBinds[k]~=button then return false end end;return true end
-C_GamePad={ButtonBindingToIndex=function(k) assert(k=='PADRSTICK'); return 0 end,
-    GetDeviceMappedState=function() return {buttons={r3}} end}
+local shoulders={bindings={}}
+C_GamePad={ButtonBindingToIndex=function(k) return ({PADRSTICK=0,PADLSHOULDER=1,PADRSHOULDER=2})[k] end,
+    GetDeviceMappedState=function() return {buttons={r3,false,false}} end}
 function methods:SetAttribute(key,value) self[key]=value end
 function RegisterStateDriver(owner,state,values)
     assert(state=='combat' and values=='[combat] combat; idle')
+    if owner==_G[addonName..'TabBindings'] then
+        assert(not shoulders.owner)
+        shoulders.owner=owner
+        shoulders.driver=assert(loadstring('return function(self,newstate) '..owner['_onstate-combat']..' end'))()
+        return
+    end
     if guard then
         assert(not padGuard and owner==_G[addonName..'BrowseDPad'])
         padGuard=owner;padState=assert(loadstring('return function(self, newstate) '..owner['_onstate-combat']..' end'))()
@@ -118,6 +127,12 @@ function RegisterStateDriver(owner,state,values)
 end
 function SetOverrideBindingClick(owner,priority,key,name,button)
     if combat then blockedWrites=blockedWrites+1; error('lockdown') end
+    if owner==shoulders.owner then
+        assert(priority and (key=='PADLSHOULDER' or key=='PADRSHOULDER') and not shoulders.bindings[key])
+        assert(_G[name]==owner and button=='LeftButton')
+        shoulders.bindings[key]=button
+        return
+    end
     if owner==padGuard then
         assert(_G[name]==padGuard and priority and not padBinds[key])
         assert(padMap[key]==button)
@@ -130,10 +145,12 @@ function SetOverrideBindingClick(owner,priority,key,name,button)
 end
 function ClearOverrideBindings(owner)
     if combat then blockedWrites=blockedWrites+1; error('lockdown') end
+    if owner==shoulders.owner then shoulders.bindings={};return end
     if owner==padGuard then padBinds={};return end
     assert(owner==guard); binding=nil; clears=clears+1
 end
 function methods:ClearBindings()
+    if self==shoulders.owner then assert(combat);shoulders.bindings={};return end
     if self==padGuard then assert(combat);padBinds={};return end
     assert(self==guard and combat); binding=nil
 end
@@ -152,6 +169,7 @@ ACTIVE_CHAT_EDIT_BOX=edit
 local channels={7,'综合 - 暴风城',false, 5,'交易 - 城市',false, 9,'大脚世界频道',false, 3,'寻求组队',false}
 function GetChannelList() return unpack(channels) end
 GamepadChatWheelDB={whispers={TestGUID={pins={'旧固定好友','伙伴#2468'},recent={}}},exclusiveR3=false,customPositionUiparentV071=true,scale=1.2,placement='CUSTOM',x=-100,y=110,opacity=.62}
+GamepadChatWheelDB.favorites={[8]={label='集合',text='门口',direct=true},[2]={label='骰子',text='/roll'},[7]={label='招手',text='/wave'}}
 for line in io.lines(addonName..'.toc') do
     local file=line:match('^(%w+%.lua)')
     if file then assert(loadfile(file))(addonName,addon) end
@@ -160,6 +178,12 @@ for _,f in ipairs(frames) do
     if f.events.ADDON_LOADED then f.scripts.OnEvent(f,'ADDON_LOADED',addonName) end
 end
 assert(addon.db.exclusiveR3==nil and addon.SetExclusiveR3==nil)
+do
+    local items,count=addon.Favorites.List()
+    assert(count==3 and items[6].direct and items[6].text=='门口' and items[4].action=='ROLL' and items[7].text=='/wave')
+    assert(not addon.db.favorites[8] and not addon.db.favorites[2])
+    assert(addon.Favorites.Save({}))
+end
 addon.ShowVoiceWheelGUI(); addon.settingsWindow:Hide()
 do
     local prefix=('Interface/AddOns/'..addonName..'/Textures/'):gsub('/','\\')
@@ -184,7 +208,7 @@ local function near(a,b) return math.abs(a-b)<1e-6 end
 for _,t in ipairs(w.textures) do
     assert(not t.masks, 'composited mask seam')
     assert(t.atlas~='gamepad-radial-menu-wheelbg' and t.atlas~='gamepad-radial-menu-selected')
-    if t.texture and t.texture:find('radial_nine.tga',1,true) then
+    if t.texture and t.texture:find('radial_eight.tga',1,true) then
         assert(not t.angle)
         if t.level==-5 then assert(not face); face=t
         elseif t.level==-4 then lights[#lights+1]=t
@@ -193,12 +217,12 @@ for _,t in ipairs(w.textures) do
         icons[#icons+1]=t
     end
 end
-assert(#icons==9 and #lights==9 and #dims==9 and face)
+assert(#icons==8 and #lights==8 and #dims==8 and face)
 assert(face.point[2]==w and face.point[4]==0 and face.point[5]==10)
 -- Check the real TGA, not only the sprite metadata. Resolve samples through
 -- the actual UV and anchor used by the renderer. TGA row zero is the bottom.
-local function checkDial(count)
-    local name=count==8 and 'radial_eight.tga' or 'radial_nine.tga'
+local function checkDial()
+    local count,name=8,'radial_eight.tga'
     assert(face.shown and face.alpha==1 and face.texture:find(name,1,true))
     assert(face.width==512 and face.height==512)
     assert(face.uv[1]==0 and face.uv[2]==.5 and face.uv[3]==0 and face.uv[4]==.5)
@@ -219,10 +243,9 @@ local function checkDial(count)
     for i=1,count do
         local t,dim=lights[i],dims[i]
         local a=-90+(5-i)*step
-        if count==9 then
-            assert(near(icons[i].point[4],122*math.cos(math.rad(a))))
-            assert(near(icons[i].point[5],122*math.sin(math.rad(a))))
-        end
+        local radius=i%2==0 and 112*math.sqrt(2)-28 or 122
+        assert(near(icons[i].point[4],radius*math.cos(math.rad(a))))
+        assert(near(icons[i].point[5],radius*math.sin(math.rad(a))))
         assert(t.texture==face.texture and dim.texture==face.texture)
         assert(t.point[2]==face and dim.point[2]==face and not t.angle and not dim.angle)
         for j=1,4 do assert(dim.uv[j]==t.uv[j]) end
@@ -242,7 +265,7 @@ local function checkDial(count)
     end
     file:close()
 end
-checkDial(9)
+checkDial()
 local function checkLights(index)
     for i,t in ipairs(lights) do assert(t.shown==(i==index)) end
 end
@@ -263,8 +286,7 @@ local function checkArtwork(expected)
 end
 local channelIcons={
     'channels_say_icon','channels_party_icon','channels_raid_icon','channels_guild_icon',
-    'channels_next_wheel_icon','channels_reply_icon','channels_trade_icon',
-    'channels_general_icon','channels_groupfinder_icon',
+    'channels_reply_icon','channels_trade_icon','channels_groupfinder_icon','channels_general_icon',
 }
 checkArtwork(channelIcons)
 GamepadRadial=widget(); GamepadRadial.scale=1; GamepadRadial.cx, GamepadRadial.cy=976,456
@@ -277,11 +299,17 @@ local function stick(deg,mag)
     w.scripts.OnGamePadStick(w,'Camera',math.cos(a)*mag, math.sin(a)*mag,mag)
 end
 local function choose(deg) stick(deg); stick(0,0) end
-local expected={'SAY','PARTY','RAID','GUILD',false,false,5,9,3}
+local function page(key)
+    local owner=shoulders.owner
+    local mouse=assert(shoulders.bindings[key or 'PADRSHOULDER'])
+    owner.scripts.OnClick(owner,mouse,true)
+    owner.scripts.OnClick(owner,mouse,false)
+end
+local expected={'SAY','PARTY','RAID','GUILD',false,5,3,9}
 for i, dest in ipairs(expected) do
     if dest then
-        local angle=-90+(5-i)*40
-        for _,diff in ipairs({-19,0,19}) do
+        local angle=-90+(5-i)*45
+        for _,diff in ipairs({-22,0,22}) do
             stick(angle+diff)
             checkLights(i)
             stick(0,0)
@@ -292,7 +320,7 @@ for i, dest in ipairs(expected) do
     end
 end
 assert(edit.updated==21)
--- Whisper page: eight people in nine sectors, with a dedicated down/back slot.
+-- Whisper page: seven people plus the dedicated down/back sector.
 local W=addon.Whispers
 local function fire(event,...)
     for _,f in ipairs(frames) do
@@ -315,7 +343,7 @@ for _,t in ipairs(w.textures) do
 end
 assert(#dots==2)
 local function checkPageDots(main)
-    assert(face.shown and face.texture:find(main==2 and 'radial_eight.tga' or 'radial_nine.tga',1,true))
+    assert(face.shown and face.texture:find('radial_eight.tga',1,true))
     for i,t in ipairs(dots) do
         assert(t.shown==(main~=nil))
         if main then assert(t.atlas:find(i==main and 'neutral' or 'inactive',1,true)) end
@@ -328,12 +356,13 @@ local function outgoing(contact)
     fire('CHAT_MSG_WHISPER_INFORM','never-save-message-body',contact)
 end
 local function whisperPage()
-    checkPageDots(1);choose(-130)
+    checkPageDots(1);choose(-90)
     assert(label('密语') and not label('聊天频道'));checkPageDots(nil)
 end
 assert(not addon.ApplyChannel(5,edit) and not label('综合'))
 local previous=edit.updated
 whisperPage(); assert(label('暂无密语') and label('返回'))
+page();checkPageDots(nil);page('PADLSHOULDER');checkPageDots(nil)
 choose(70);assert(not edit.tell and edit.updated==previous)
 choose(-90);assert(label('聊天频道') and edit.updated==previous)
 fire('CHAT_MSG_WHISPER_INFORM','outgoing','')
@@ -344,19 +373,19 @@ outgoing('发给甲');whisperPage();assert(edit.tell=='发给甲');checkLights(1
 incoming('来自乙');assert(edit.tell=='发给甲');checkLights(2)
 choose(70);assert(edit.tell=='来自乙' and label('密语'));checkLights(1)
 choose(30);assert(edit.tell=='发给甲' and label('密语'));checkLights(2)
-choose(110);assert(edit.tell=='发给甲');checkLights(2) -- an empty slot
+choose(135);assert(edit.tell=='发给甲');checkLights(2) -- an empty slot
 back();whisperPage();assert(edit.tell=='来自乙');back() -- manual selection isn't a send
 outgoing('发给甲');whisperPage();assert(edit.tell=='发给甲');back()
 assert(edit.text=='组队来人' and #W.Contacts()==2)
 for i=1,10 do incoming('来信'..i..'-甲服') end
 local list=W.Contacts()
-assert(#list==8 and list[1].name=='来信10-甲服' and list[8].name=='来信3-甲服')
+assert(#list==7 and list[1].name=='来信10-甲服' and list[7].name=='来信4-甲服')
 incoming('来信7-甲服'); list=W.Contacts()
 assert(list[1].name=='来信7-甲服' and list[2].name=='来信10-甲服')
-for i=1,8 do
+for i=1,7 do
     whisperPage();assert(edit.tell==list[1].name);checkLights(1)
     local slot=i<5 and i or i+1
-    stick(-90+(5-slot)*40);checkLights(slot);stick(0,0)
+    stick(-90+(5-slot)*45);checkLights(slot);stick(0,0)
     assert(label('密语') and not label('聊天频道') and edit.kind=='WHISPER' and edit.tell==list[i].name and edit.text=='组队来人')
     checkLights(slot);back()
 end
@@ -369,16 +398,16 @@ C_BattleNet={GetFriendAccountInfo=function(i) if i==1 then return account end en
 function BNGetNumFriends() return 1 end
 function BNet_GetBNetIDAccount(n) if n==account.accountName then return 35 end end
 assert(not W.Pin and not W.Unpin and not W.Pins and not W.Pinned and not W.Friends)
-list=W.Contacts();assert(#list==8)
+list=W.Contacts();assert(#list==7)
 for i,entry in ipairs(list) do
     assert(not entry.pinned and entry.recentRank==i and entry.name==GamepadChatWheelDB.whispers.TestGUID.recent[i])
 end
 whisperPage();assert(edit.tell=='插队-乙服' and not label('固定'));checkLights(1)
 local reply='channels_reply_icon'
-checkArtwork({reply,reply,reply,reply,'commands_previous_wheel',reply,reply,reply,reply})
+checkArtwork({reply,reply,reply,reply,'commands_previous_wheel',reply,reply,reply})
 back()
 incoming('甲-甲服');incoming('甲-乙服');outgoing('甲');list=W.Contacts()
-assert(#list==8 and list[1].name=='甲' and list[2].name=='甲-乙服' and list[3].name=='插队-乙服')
+assert(#list==7 and list[1].name=='甲' and list[2].name=='甲-乙服' and list[3].name=='插队-乙服')
 incoming('长名字测试超过五个字');whisperPage();assert(label('长名字测试超过五个字') and label('最近第1位'));back()
 outgoing('甲')
 fire('CHAT_MSG_BN_WHISPER','never-save-message-body','AccountName','','','','',0,0,'',0,1,'',35)
@@ -430,9 +459,9 @@ do
     incoming('更晚收到');ready[42]={battleTag='延迟好友#4321',bnetAccountID=42};tick()
     local last=GamepadChatWheelDB.whispers.TestGUID.recent
     assert(last[1]=='更晚收到' and last[2]=='延迟好友#4321' and last[3]==tag)
-    assert(W.Contacts()[3].name==tag and W.Contacts()[3].recentRank==3 and #W.Contacts()==8)
+    assert(W.Contacts()[3].name==tag and W.Contacts()[3].recentRank==3 and #W.Contacts()==7)
     mail(43);mail(43);ready[43]={battleTag='重发#345',bnetAccountID=43};tick();tick()
-    assert(last[1]=='重发#345' and last[2]=='更晚收到' and #last==8)
+    assert(last[1]=='重发#345' and last[2]=='更晚收到' and #last==7)
     mail(44);fire('BN_DISCONNECTED');ready[44]={battleTag='旧登录#543',bnetAccountID=44};tick()
     assert(last[1]=='重发#345' and #timers==0)
     mail(45);tick();tick();tick();assert(#timers==0 and last[1]=='重发#345')
@@ -506,7 +535,7 @@ end
 C_BattleNet.GetDefaultTitleWhisperTarget=function() return '角色-甲服' end
 whisperPage();assert(edit.kind=='WHISPER' and edit.tell=='角色-甲服');back()
 local saved=GamepadChatWheelDB.whispers['TestGUID']
-assert(saved.pins[1]=='旧固定好友' and saved.pins[2]=='伙伴#2468' and saved.recent[1]=='伙伴#2468' and #saved.recent==8)
+assert(saved.pins[1]=='旧固定好友' and saved.pins[2]=='伙伴#2468' and saved.recent[1]=='伙伴#2468' and #saved.recent==7)
 for _,v in ipairs(saved.recent) do assert(v~='never-save-message-body' and v~='AccountName') end
 local function button(part)
     for _,f in ipairs(frames) do
@@ -517,22 +546,29 @@ end
 local function click(part) local b=button(part);assert(b.enabled~=false);b.scripts.OnClick(b) end
 addon.ShowVoiceWheelGUI()
 assert(not pcall(button,'密语好友') and not _G[addonName..'FriendFilter'])
-assert(button('常用项  0/3').width==255)
+assert(button('常用项  0/5').width==255)
 addon.settingsWindow:Hide()
 assert(edit.text=='组队来人' and binds==1 and pingCount==0)
 print('PASS: bidirectional recency, entry-only default, stay after selection, two dots, 8 sectors, stable selection, same-realm dedup, Battle.net, legacy pins ignored, contact picker removed')
 
 -- IDs can change while highlighted. Disabled/absent channels must not mutate the draft.
-stick(-210); channels[7]=2; stick(0,0); assert(edit.target==2)
+stick(135); channels[7]=2; stick(0,0); assert(edit.target==2)
+assert(label('大脚\n世界频道') and not label('综合'))
 channels={7,'交易（服务）',false, 8,'大脚世界频道2',false, 9,'综合 - 铁炉堡',true}
+fire('CHANNEL_UI_UPDATE');assert(label('综合') and not label('大脚') and dims[8].shown)
 local old=edit.updated
 for i=5,8 do assert(not addon.ApplyChannel(i,edit)) end
-choose(-210); assert(calls.error:find('大脚世界频道') and edit.updated==old)
+choose(135); assert(calls.error:find('综合') and edit.updated==old)
 channels={}; assert(not addon.ChannelAvailable(6))
 channels={6,'综合-奥格瑞玛',4,'交易',8,'寻求组队'}
+fire('CHANNEL_UI_UPDATE');assert(label('综合') and not dims[8].shown);checkArtwork(channelIcons)
 assert(not addon.ApplyChannel(5,edit))
 assert(addon.ApplyChannel(6,edit) and edit.target==4)
-assert(addon.ApplyChannel(8,edit) and edit.target==8)
+choose(180);assert(edit.target==8);choose(135);assert(edit.target==6)
+channels={3,'General - City',false,9,'大脚世界频道',true};fire('CHANNEL_UI_UPDATE')
+choose(135);assert(edit.target==3 and label('综合'))
+channels[6]=false;fire('CHANNEL_UI_UPDATE');choose(135)
+assert(edit.target==9 and label('大脚') and not label('综合'));checkArtwork(channelIcons)
 party,raid,guild=false,false,false
 w.scripts.OnEvent(w,'GROUP_ROSTER_UPDATE')
 for i=2,4 do
@@ -544,33 +580,40 @@ party,raid=true,true; assert(addon.ChannelAvailable(3) and not addon.ChannelAvai
 raid,guild=false,true; assert(not addon.ChannelAvailable(3) and addon.ChannelAvailable(4))
 w.scripts.OnEvent(w,'GROUP_ROSTER_UPDATE')
 assert(not dims[2].shown and dims[3].shown and not dims[4].shown)
--- Down and release changes page, not a shoulder or stick button. Keep command positions.
-choose(-90); checkLights(nil);checkPageDots(2)
-checkArtwork({[1]='commands_follow',[3]='commands_roll',[4]='commands_reload',[5]='commands_previous_wheel',[6]='commands_reloadui'})
+-- Both shoulders wrap between the two pages. Don't reinterpret a held
+-- direction on the new page, even if it would now point at Reload.
+stick(135);page();stick(135);stick(0,0);assert(not calls.reload)
+checkLights(nil);checkPageDots(2)
+local fixedIcons={[1]='commands_follow',[2]='commands_roll',[8]='commands_reload'}
+checkArtwork(fixedIcons)
+assert(not label('上一页') and not label('重载界面'))
 for i,t in ipairs(lights) do assert(not t.shown and not dims[i].shown) end
-checkDial(8)
+checkDial()
 addon.db.nativeLayout=false;addon.RefreshWheel();assert(near(face.alpha,.62))
 addon.db.nativeLayout=true;addon.RefreshWheel()
--- While armed, sweep the five built-in entries and the empty slots without firing.
 for i=1,8 do
     local a=90-(i-1)*45
     for _,off in ipairs({-22,0,22}) do
-        stick(a+off);checkLights((i==1 or i==3 or i==4 or i==5 or i==6) and i or nil)
+        stick(a+off);checkLights(fixedIcons[i] and i or nil)
     end
 end
--- A successful action returns to the channel wheel, not the previous chat target.
 local function checkHome()
-    assert(w:IsShown() and edit.focused and label('聊天频道') and not label('常用页'))
+    assert(w:IsShown() and edit.focused and label('聊天频道') and not label('常用页') and not label('下一页'))
     checkPageDots(1);checkLights(nil);checkArtwork(channelIcons)
 end
 local function openFavorites()
-    checkHome();choose(-90);checkPageDots(2);assert(label('常用页'))
+    checkHome();page();checkPageDots(2);assert(label('常用页'))
 end
-choose(90);checkHome()
-openFavorites();choose(-45);checkHome()
-openFavorites();choose(-135);stick(0,0);checkHome()
-assert(calls.follow==1 and calls.reload==2 and edit.text=='组队来人')
-checkDial(9); choose(70); assert(edit.kind=='SAY')
+choose(-90);checkPageDots(2)
+stick(135);shoulders.owner.scripts.OnClick(shoulders.owner,'LeftButton',true)
+stick(0,0);checkPageDots(2);assert(not calls.reload)
+shoulders.owner.scripts.OnClick(shoulders.owner,'LeftButton',false);checkHome()
+page('PADLSHOULDER');checkPageDots(2);stick(90);checkLights(1);page('PADLSHOULDER')
+stick(0,0);checkHome();assert(not calls.follow)
+page('PADLSHOULDER');choose(90);checkHome()
+openFavorites();choose(135);checkHome()
+assert(calls.follow==1 and calls.reload==1 and edit.text=='组队来人')
+checkDial(); choose(90); assert(edit.kind=='SAY')
 local hub,footerArt
 for _,f in ipairs(frames) do if f.deleteGlow then hub=f end end
 for _,t in ipairs(w.textures) do
@@ -616,9 +659,15 @@ edit.text='保留 text'; choose(0); assert(edit.text=='保留 text')
 stick(-90); assert(clearGlow.shown and not deleteGlow.shown and edit.text=='保留 text')
 stick(0,0); assert(edit.text=='' and edit.cursor==0 and not clearGlow.shown)
 pressR3(); assert(not hub.shown and footerArt.shown); choose(30); assert(edit.kind=='PARTY')
-choose(-90); pressR3(); edit.text='test'; choose(90)
+page();assert(footer.text=='R3 短按设置 · 长按浏览')
+edit.text='未发送的草稿'
+stick(135);pressR3();poll()
+assert(not w.shown and not binding and not next(shoulders.bindings) and not edit.focused and not hub.shown)
+assert(addon.settingsWindow.shown and ChatCatFavoritesPane.shown and edit.text=='未发送的草稿' and calls.reload==1)
+addon.settingsWindow:Hide();edit.focused=true;poll();checkHome()
+pressR3();page();page('PADLSHOULDER');assert(hub.shown and label('聊天频道'));edit.text='test';choose(90)
 assert(hub.shown and edit.text=='tes' and calls.follow==1)
-assert(binds==1 and clears==0 and pingCount==0)
+assert(binds==2 and clears==1 and pingCount==0)
 -- Only the secure state driver may release bindings during combat.
 combat=true; w.scripts.OnEvent(w,'PLAYER_REGEN_DISABLED'); combatState(guard,'combat')
 poll(); assert(not w:IsShown() and not binding and blockedWrites==0)
@@ -628,7 +677,7 @@ edit.focused=false; frames[1].scripts.OnUpdate(frames[1],0.001)
 assert(not binding and not w:IsShown()) -- release before next 100ms focus check
 local changes=edit.updated
 addon.ShowWheel(nil,true);whisperPage();choose(70);assert(edit.updated==changes);back()
-choose(-90); choose(-45); assert(calls.reload==2 and not binding)
+addon.PreviewFavorites();choose(135);assert(calls.reload==1 and not binding and not next(shoulders.bindings))
 addon.HideWheel(); r3=true; edit.focused=true; poll()
 assert(w:IsShown() and not binding and not hub.shown) -- already held before focus
 r3=false; poll(); assert(binding==guard and not hub.shown)
@@ -645,7 +694,7 @@ poll(); pressR3(); assert(not binding and hub.shown); addon.HideWheel()
 SetOverrideBindingClick=reserve; r3=false; poll(); assert(binding==guard)
 addon.HideWheel(); assert(not binding and blockedWrites==0)
 print('PASS: scoped R3 capture, wheel editing, release, pre-held button, preview, retired switch, single-line footer, fallback & secure combat cleanup')
-print('PASS: load/options, placement, matching 8/9 rings, aligned highlights/dims, empty command slots, local icons on all pages and page changes, 21 channel direction checks, channels, paging, commands, centred R3 HUD, single-character UTF-8 edits, preview, combat & focus')
+print('PASS: load/options, placement, shared 8-sector ring, aligned highlights/dims, empty command slots, local icons on all pages and page changes, 21 channel direction checks, channels, paging, commands, centred R3 HUD, single-character UTF-8 edits, preview, combat & focus')
 
 -- Phase 1: exercise the real stick and R3 handlers with the Forever history
 -- convention: newest-first buffer, oldest-first GetMessageInfo, reused lines.
@@ -849,9 +898,9 @@ do
     assert(not B.Active() and w.shown and w.alpha==1 and not hub.shown and binding==guard)
     assert(not mark.shown and not bar.shown and not next(padBinds) and a.allowed);draft()
     -- Do not execute an armed command when pressing R3 or releasing the stick.
-    choose(-90);checkPageDots(2);stick(-45);hold();stick(0,0);tick();draft()
-    stick(-90);exitBrowse();stick(-45);stick(0,0);draft();checkPageDots(2)
-    choose(-90);checkPageDots(1);pressR3();assert(hub.shown)
+    page();checkPageDots(2);stick(135);hold();stick(0,0);tick();draft()
+    stick(-90);exitBrowse();stick(135);stick(0,0);draft();checkPageDots(2)
+    page();checkPageDots(1);pressR3();assert(hub.shown)
     stick(-90);hold();stick(0,0);exitBrowse();draft()
     -- Short click is handled on release; movement while held cannot clear.
     r3=true;sample();stick(-90);sample(.12);r3=false;sample();stick(0,0);draft();assert(hub.shown);pressR3()
@@ -1021,6 +1070,10 @@ do
             end
             assert(bar.prompts[1].point[4]==-(x-15)/2 and bar.width==x-15+20 and bar.height==64 and not bar.note.shown)
             local first,n=bar.prompts[1],#frames
+            addon.SetLanguage('enUS')
+            for i,caption in ipairs({'Whisper','Invite','Ignore','Report'})do assert(bar.prompts[i].text==caption)end
+            full=true;blocked();full=false;hint('Your group is full.')
+            addon.SetLanguage('AUTO');assert(first.text=='密语' and padLive() and B.Active());draft()
             full=true;blocked();full=false;hint('队伍已满')
             for _,p in ipairs(bar.prompts)do assert(not p.shown)end
             tick(42);assert(not bar.note.shown and first.shown and #frames==n and padLive())
@@ -1284,7 +1337,7 @@ do
     do
         local old=C_Texture.GetAtlasInfo
         C_Texture.GetAtlasInfo=function() return nil end
-        local isolated={};assert(loadfile('Browse.lua'))(addonName,isolated)
+        local isolated={L=addon.L};assert(loadfile('Browse.lua'))(addonName,isolated)
         edit.chatFrame=a;a:render();local first=#frames+1
         assert(isolated.Browse.Start(edit))
         local fallback=frames[first].textures[1]
@@ -1304,48 +1357,27 @@ do
     print('PASS: static native arrow + fallback, zero scroll flickers, no counter, hold/tap R3, anchored wrapped messages, full-buffer selection, repeat, latest, metadata, draft, tab/focus/preview/combat cleanup')
 end
 
--- .35: only a physical shoulder release may click a native tab. The add-on
--- owns two plain key bindings, not a button callback or a dock invocation.
+-- The page override owns both shoulders, independent of native tab count.
+-- Keep chords, held keys and stale callbacks from leaking across modes.
 do
-    local oldDock,oldEdit,oldChat,oldPad=GENERAL_CHAT_DOCK,ACTIVE_CHAT_EDIT_BOX,ChatFrameUtil,C_GamePad
-    local oldDriver,oldSet,oldClear,oldSecure=RegisterStateDriver,SetOverrideBindingClick,ClearOverrideBindings,methods.ClearBindings
-    local left,right,other,menu,shared,zero=false,false,false,false,false,false
-    local bindings,driver,owner,writes,failed={},nil,nil,0,false
+    local oldDock,oldEdit,oldPad=GENERAL_CHAT_DOCK,ACTIVE_CHAT_EDIT_BOX,C_GamePad
+    local oldSet,oldClear,oldSecure=SetOverrideBindingClick,ClearOverrideBindings,methods.ClearBindings
+    local left,right,other,menu,zero=false,false,false,false,false
+    local bindings,driver,owner,writes,failed={},shoulders.driver,shoulders.owner,0,false
     local dock={DOCKED_CHAT_FRAMES={}}
-    local tabs=dock.DOCKED_CHAT_FRAMES
     local lb,rb='PADLSHOULDER','PADRSHOULDER'
-    local ids={1,5,3} -- actual dock order, not consecutive frame IDs
-    local function name(i)return 'ChatFrame'..ids[i]..'Tab'end
-    local direct=0
-    local function forbidden()direct=direct+1;error('add-on must not initiate native tab clicks or focus')end
-    dock.SelectNextWindow,dock.SelectPrevWindow=forbidden,forbidden
-    for i,id in ipairs(ids) do
-        local t={dock=dock,isDocked=true}
-        t.editBox=setmetatable({chatFrame=t,focused=false,text='草稿'..i,kind='WHISPER',tell='对象'..i},{__index=edit})
-        function t:GetID()return id end
-        function t:HasGamepadFocus()return self.editBox:HasFocus()end
-        function t:IsGamepadMenuOpen()return menu end
-        local tab=widget(name(i));tab.GetID=t.GetID;tab.Click=forbidden
-        function tab:IsEnabled()return not self.disabled end
-        tabs[i]=t
-    end
-    local function selectTab(n)
-        dock.selected=tabs[n]
-        for i,t in ipairs(tabs) do t.editBox.focused=i==(shared and 1 or n) end
-        ACTIVE_CHAT_EDIT_BOX=tabs[1].editBox -- stale during handoff
-    end
-    function RegisterStateDriver(f,state,values)
-        if f~=_G[addonName..'TabBindings'] then return oldDriver(f,state,values) end
-        assert(not owner and state=='combat' and values=='[combat] combat; idle' and not f.scripts.OnClick)
-        owner=f;driver=assert(loadstring('return function(self,newstate) '..f['_onstate-combat']..' end'))()
-    end
+    local t={dock=dock,isDocked=true}
+    t.editBox=setmetatable({chatFrame=t,focused=true,text='草稿',kind='WHISPER',tell='对象'},{__index=edit})
+    function t:HasGamepadFocus()return self.editBox:HasFocus()end
+    function t:IsGamepadMenuOpen()return menu end
+    dock.selected=t;dock.DOCKED_CHAT_FRAMES[1]=t
     function SetOverrideBindingClick(f,priority,key,target,button)
         if f~=owner then return oldSet(f,priority,key,target,button)end
         if combat then blockedWrites=blockedWrites+1;error('lockdown')end
         assert(priority and (key==lb or key==rb) and not bindings[key])
-        assert(_G[target] and button=='LeftButton' and target:match('^ChatFrame%d+Tab$'))
+        assert(_G[target]==owner and button=='LeftButton')
         if failed and key==rb then error('second binding refused') end
-        bindings[key]=target;writes=writes+1
+        bindings[key]=button;writes=writes+1
     end
     function ClearOverrideBindings(f)
         if f~=owner then return oldClear(f)end
@@ -1356,53 +1388,44 @@ do
         if self~=owner then return oldSecure(self) end
         assert(combat);bindings={}
     end
-    GENERAL_CHAT_DOCK=dock;ChatFrameUtil=nil
+    GENERAL_CHAT_DOCK=dock;ACTIVE_CHAT_EDIT_BOX=t.editBox
     C_GamePad={ButtonBindingToIndex=function(k)return ({PADRSTICK=0,PADLSHOULDER=1,PADRSHOULDER=2})[k]end,
         GetDeviceMappedState=function()return {buttons=zero and {[0]=r3,left,right,other} or {r3,left,right,other}}end}
     local function frame()frames[1].scripts.OnUpdate(frames[1],.016)end
-    local function expect(a,b)
-        assert(bindings[lb]==(a and name(a)) and bindings[rb]==(b and name(b)))
-        assert(w.shown and binding==guard and direct==0)
+    local function expect(on)
+        assert(not not bindings[lb]==on and not not bindings[rb]==on)
+        assert(w.shown and binding==guard)
     end
     local function tap(key)
-        local old=dock.selected;left=key==lb;right=key==rb;frame()
-        assert(dock.selected==old and direct==0)
+        left=key==lb;right=key==rb;frame()
         left=false;right=false
-        -- Only the simulated hardware release selects a tab, not the poller.
-        for i=1,3 do if name(i)==bindings[key] then selectTab(i);break end end
-        frame()
+        if bindings[key] then owner.scripts.OnClick(owner,bindings[key],false) end
+        frame();assert(dock.selected==t)
     end
-    r3=false;selectTab(1);poll();expect(nil,2);local idle=writes
+    r3=false;poll();expect(true);local idle=writes
     for i=1,12 do frame()end;assert(writes==idle)
-    tap(rb);expect(1,3);tap(rb);expect(2,nil);tap(rb);expect(2,nil)
-    tap(lb);tap(lb);expect(nil,2)
-    for i=1,8 do tap(rb);expect(1,3);tap(lb);expect(nil,2)end
-    right=true;for i=1,20 do frame()end;assert(dock.selected==tabs[1]);expect(nil,2)
-    -- Native key-down in the same frame: do not bind the next tab before release.
-    selectTab(2);frame();expect(nil,nil);right=false;frame();expect(1,3)
-    other=true;frame();expect(nil,nil);left=true;frame();other=false;frame();expect(nil,nil)
-    left=false;frame();expect(1,3);left=true;right=true;frame();expect(nil,nil);left=false;right=false;frame()
-    menu=true;frame();expect(nil,nil);menu=false;frame();expect(1,3)
+    for i=1,8 do tap(rb);checkPageDots(2);tap(lb);checkPageDots(1)end
+    right=true;for i=1,20 do frame()end;checkPageDots(1);expect(true)
+    other=true;frame();expect(false);other=false;frame();expect(false)
+    right=false;frame();expect(true);left=true;right=true;frame();expect(false);left=false;right=false;frame()
+    menu=true;frame();expect(false);menu=false;frame();expect(true)
     local oldMenu=Menu;Menu={GetManager=function()return {IsAnyMenuOpen=function()return true end}end}
-    frame();expect(nil,nil);Menu=oldMenu;frame();expect(1,3)
-    _G[name(3)].disabled=true;frame();expect(1,nil);_G[name(3)].disabled=false
-    tabs[1],tabs[3]=tabs[3],tabs[1];frame();expect(3,1);tabs[1],tabs[3]=tabs[3],tabs[1];frame();expect(1,3)
-    tabs[2].editBox.focused=false;frame();assert(not next(bindings) and not w.shown)
-    shared=true;zero=true;right=true;selectTab(1);poll();expect(nil,nil);right=false;frame();expect(nil,2)
-    tap(rb);expect(1,3);tap(rb);expect(2,nil);tap(lb);expect(1,3)
-    addon.ShowWheel(nil,true);assert(not next(bindings));addon.HideWheel();poll();expect(1,3)
+    frame();expect(false);Menu=oldMenu;frame();expect(true)
+    t.editBox.focused=false;frame();assert(not next(bindings) and not w.shown)
+    zero=true;right=true;t.editBox.focused=true;poll();expect(false);right=false;frame();expect(true)
+    tap(rb);checkPageDots(2);tap(rb);checkPageDots(1)
+    addon.ShowWheel(nil,true);assert(not next(bindings));addon.HideWheel();poll();expect(true)
     combat=true;w.scripts.OnEvent(w,'PLAYER_REGEN_DISABLED');driver(owner,'combat');combatState(guard,'combat')
     assert(not next(bindings) and not w.shown and not binding and blockedWrites==0)
-    combat=false;driver(owner,'idle');combatState(guard,'idle');w.scripts.OnEvent(w,'PLAYER_REGEN_ENABLED');poll();expect(1,3)
-    addon.HideWheel();failed=true;poll();expect(nil,nil);local stop=writes;frame();assert(stop==writes)
-    failed=false;addon.HideWheel();poll();expect(1,3)
-    addon.SetAutoOpen(false);assert(not next(bindings) and not binding);addon.SetAutoOpen(true);expect(1,3)
+    combat=false;driver(owner,'idle');combatState(guard,'idle');w.scripts.OnEvent(w,'PLAYER_REGEN_ENABLED');poll();expect(true)
+    addon.HideWheel();failed=true;poll();expect(false);local stop=writes;frame();assert(stop==writes)
+    failed=false;addon.HideWheel();poll();expect(true)
+    addon.SetAutoOpen(false);assert(not next(bindings) and not binding);addon.SetAutoOpen(true);expect(true)
     w.scripts.OnEvent(w,'PLAYER_LEAVING_WORLD');assert(not next(bindings) and not binding)
-    assert(direct==0 and blockedWrites==0)
-    for i,t in ipairs(tabs)do assert(t.editBox.text=='草稿'..i and t.editBox.tell=='对象'..i);_G[name(i)]=nil end
-    GENERAL_CHAT_DOCK,ACTIVE_CHAT_EDIT_BOX,ChatFrameUtil,C_GamePad=oldDock,oldEdit,oldChat,oldPad
-    RegisterStateDriver,SetOverrideBindingClick,ClearOverrideBindings,methods.ClearBindings=oldDriver,oldSet,oldClear,oldSecure
-    print('PASS: .35 direct native tab bindings only, nonsequential tabs, rapid taps, boundaries, modifier chords, held buttons, menus, stale/shared focus, draft isolation, rollback, combat and cleanup')
+    assert(t.editBox.text=='草稿' and t.editBox.tell=='对象' and blockedWrites==0)
+    GENERAL_CHAT_DOCK,ACTIVE_CHAT_EDIT_BOX,C_GamePad=oldDock,oldEdit,oldPad
+    SetOverrideBindingClick,ClearOverrideBindings,methods.ClearBindings=oldSet,oldClear,oldSecure
+    print('PASS: shoulder paging, rapid taps, chords, held buttons, menus, draft isolation, rollback, combat and cleanup')
 end
 
 -- .36: ensure every edit layer is an actual, aligned RGBA texture. Sample the
@@ -1471,8 +1494,14 @@ do
 end
 
 
--- .37: game-driven /roll and user-configured entries. The original tests
--- above also prove that the 8-sector geometry and command positions survived.
+-- Game-driven /roll and the five user-configured directions.
+local function clearRow(slot)
+    local y = _G[addonName..'Favorite'..slot..'Name'].point[5]
+    for _,f in ipairs(frames) do
+        if f.text=='清除' and f.point[5]==y then f.scripts.OnClick(f);return end
+    end
+    error('missing clear button')
+end
 do
     local rolls, sent = {}, 0
     local oldRoll, oldSend = RandomRoll, SendChatMessage
@@ -1487,37 +1516,40 @@ do
     local function save()click('保存常用项')end
     local function checkRoll(n,a,b) assert(#rolls==n and rolls[n][1]==a and rolls[n][2]==b)end
     assert(count()==0)
-    addon.ShowVoiceWheelGUI();click('常用项  0/3');row(8,'集合','我在门口');row(2,'骰子','/roll 1 20');row(7,'表情','/wave');save()
-    assert(count()==3 and GamepadChatWheelDB.favorites[8].text=='我在门口')
-    row(7,'','只填内容');row(2,'改名','/roll');save();assert(Q.List()[2].label=='骰子')
+    addon.ShowVoiceWheelGUI();click('常用项  0/5');row(6,'集合','我在门口');row(4,'骰子','/roll 1 20');row(7,'表情','/wave')
+    row(3,'三','正右');row(5,'五','正下');save()
+    assert(count()==5 and GamepadChatWheelDB.favorites[6].text=='我在门口')
+    row(7,'','只填内容');row(4,'改名','/roll');save();assert(Q.List()[4].label=='骰子')
     row(7,'不通过','/roll 100 1');save();assert(Q.List()[7].text=='/wave')
     row(7,'禁止','包含|cffff0000颜色');save();assert(Q.List()[7].text=='/wave')
-    assert(not Q.Save({[8]={label='一个超长名称',text='不应保存'}}))
-    assert(not Q.Save({[2]={label='长度',text=string.rep('你',86)}}))
-    click('取消并返回');click('常用项  3/3')
-    assert(_G[addonName..'Favorite2Text']:GetText()=='/roll 1 20')
+    assert(not Q.Save({[6]={label='一个超长名称',text='不应保存'}}))
+    assert(not Q.Save({[4]={label='长度',text=string.rep('你',86)}}))
+    click('取消并返回');click('常用项  5/5')
+    assert(_G[addonName..'Favorite4Text']:GetText()=='/roll 1 20')
     click('保存并预览常用页');assert(addon.preview and label('常用页') and not label('常用命令'))
-    checkArtwork({'commands_follow','commands_favorite','commands_roll','commands_reload','commands_previous_wheel','commands_reloadui','commands_favorite','commands_favorite'})
-    local draft=edit.text;choose(0);choose(45);choose(135);assert(#rolls==0 and edit.text==draft);checkPageDots(2)
-    addon.settingsWindow:Hide();edit.focused=true;r3=false;edit.text='草稿：';poll();openFavorites()
-    assert(label('常用页'));stick(0);checkLights(3);assert(label('1 – 100'));stick(0);assert(#rolls==0)
+    checkArtwork({'commands_follow','commands_roll','commands_favorite','commands_favorite','commands_favorite','commands_favorite','commands_favorite','commands_reload'})
+    local draft=edit.text;choose(45);choose(-45);choose(-135);assert(#rolls==0 and edit.text==draft);checkPageDots(2)
+    addon.settingsWindow:Hide();edit.focused=true;r3=false;edit.text='';poll();openFavorites()
+    choose(-90);assert(edit.text=='正下');checkHome();openFavorites();choose(0);assert(edit.text=='正下正右');checkHome()
+    edit.text='草稿：';openFavorites()
+    assert(label('常用页'));stick(45);checkLights(2);assert(label('1 – 100'));stick(45);assert(#rolls==0)
     local kind, recipient, writes = edit.kind, edit.tell, edit.updated
     stick(0,0);stick(0,0);checkRoll(1,1,100);assert(edit.text=='草稿：');checkHome()
     assert(not label('1 – 100') and edit.kind==kind and edit.tell==recipient and edit.updated==writes)
-    openFavorites();choose(45);checkRoll(2,1,20);assert(edit.text=='草稿：');checkHome()
-    openFavorites();choose(135);assert(edit.text=='草稿：我在门口' and edit.cursor==#edit.text);checkHome()
+    openFavorites();choose(-45);checkRoll(2,1,20);assert(edit.text=='草稿：');checkHome()
+    openFavorites();choose(-135);assert(edit.text=='草稿：我在门口' and edit.cursor==#edit.text);checkHome()
     openFavorites();choose(180);assert(edit.text=='草稿：我在门口' and calls.error:find('草稿'));checkPageDots(2)
     edit.text='';choose(180);assert(edit.text=='/wave' and sent==0);checkHome()
-    openFavorites();choose(135);assert(edit.text=='/wave');checkPageDots(2)
-    edit.text=string.rep('a',250);choose(135);assert(#edit.text==250);checkPageDots(2)
-    stick(135);assert(Q.Save({[8]={label='换掉',text='/roll 20'}}));stick(0,0);assert(#rolls==2)
-    choose(135);checkRoll(3,1,20);checkHome();openFavorites();choose(45);checkLights(nil);assert(#rolls==3);checkPageDots(2)
-    addon.db.diagnosticVisualOnly=true;choose(0);choose(135);addon.db.diagnosticVisualOnly=false;assert(#rolls==3)
-    RandomRoll=nil;choose(0);assert(calls.error:find('掷骰子'));checkPageDots(2)
-    RandomRoll=function()rolls[#rolls+1]={1,100};error('refused')end;choose(0);assert(#rolls==4)
+    openFavorites();choose(-135);assert(edit.text=='/wave');checkPageDots(2)
+    edit.text=string.rep('a',250);choose(-135);assert(#edit.text==250);checkPageDots(2)
+    stick(-135);assert(Q.Save({[6]={label='换掉',text='/roll 20'}}));stick(0,0);assert(#rolls==2)
+    choose(-135);checkRoll(3,1,20);checkHome();openFavorites();choose(-45);checkLights(nil);assert(#rolls==3);checkPageDots(2)
+    addon.db.diagnosticVisualOnly=true;choose(45);choose(-135);addon.db.diagnosticVisualOnly=false;assert(#rolls==3)
+    RandomRoll=nil;choose(45);assert(calls.error:find('掷骰子'));checkPageDots(2)
+    RandomRoll=function()rolls[#rolls+1]={1,100};error('refused')end;choose(45);assert(#rolls==4)
     combat=true;assert(not addon.ExecuteCommand('ROLL'));combat=false;assert(#rolls==4);checkPageDots(2)
-    addon.ShowVoiceWheelGUI();click('常用项  1/3');click('清除');save();assert(count()==0)
-    checkArtwork({[1]='commands_follow',[3]='commands_roll',[4]='commands_reload',[5]='commands_previous_wheel',[6]='commands_reloadui'})
+    addon.ShowVoiceWheelGUI();click('常用项  1/5');clearRow(6);save();assert(count()==0)
+    checkArtwork(fixedIcons)
     assert(sent==0);addon.settingsWindow:Hide();addon.HideWheel();RandomRoll,SendChatMessage=oldRoll,oldSend
     print('PASS: .37 favorites page, physical directions, roll ranges, no repeat/auto-send, safe draft handling, settings persistence and validation, live refresh, cancellation, preview, combat')
 end
@@ -1533,8 +1565,8 @@ do
     UnitExists=exists;FollowUnit=function()return false end
     choose(90);checkPageDots(2);assert(calls.follow==hits)
     FollowUnit=follow;choose(90);checkHome();stick(0,0);assert(calls.follow==hits+1)
-    assert(addon.Favorites.Save({[2]={label='跟上',text='/follow'},[7]={label='集合',text='到啦'}}))
-    openFavorites();choose(45);checkHome();assert(calls.follow==hits+2)
+    assert(addon.Favorites.Save({[4]={label='跟上',text='/follow'},[7]={label='集合',text='到啦'}}))
+    openFavorites();choose(-45);checkHome();assert(calls.follow==hits+2)
     openFavorites();edit.SetText=function()error('not editable')end
     choose(180);checkPageDots(2);assert(edit.text==draft and calls.error:find('无法填入'))
     edit.SetText=setter;choose(180);checkHome();assert(edit.text==draft..'到啦')
@@ -1570,49 +1602,49 @@ do
     local function set(slot,enabled)assert(check(slot).enabled);check(slot):SetChecked(enabled)end
     local function saved(slot)return Q.List()[slot]end
     local function configured(value,send)
-        return {[8]={label='通知',text=value,direct=send}}
+        return {[6]={label='通知',text=value,direct=send}}
     end
-    addon.db.favorites={ [8]={label='集合',text='来门口'},[2]={label='骰子',text='/roll'},[7]={label='招手',text='/wave'} }
-    assert(not saved(8).direct and not saved(7).direct and saved(2).action=='ROLL')
-    addon.ShowVoiceWheelGUI();click('常用项  3/3')
-    assert(not check(8):GetChecked() and not check(7):GetChecked())
-    assert(check(2):GetChecked() and not check(2).enabled)
-    input(2,'改为普通文字');assert(not check(2):GetChecked() and check(2).enabled)
+    addon.db.favorites={ [6]={label='集合',text='来门口'},[4]={label='骰子',text='/roll'},[7]={label='招手',text='/wave'} }
+    assert(not saved(6).direct and not saved(7).direct and saved(4).action=='ROLL')
+    addon.ShowVoiceWheelGUI();click('常用项  3/5')
+    assert(not check(6):GetChecked() and not check(7):GetChecked())
+    assert(check(4):GetChecked() and not check(4).enabled)
+    input(4,'改为普通文字');assert(not check(4):GetChecked() and check(4).enabled)
     for _,action in ipairs({'/random 20','/roll 1 10','/follow','/reload','/reloadui'}) do
-        input(2,action);assert(check(2):GetChecked() and not check(2).enabled)
+        input(4,action);assert(check(4):GetChecked() and not check(4).enabled)
     end
-    input(2,'/roll');set(8,true);click('取消并返回');click('常用项  3/3');assert(not check(8):GetChecked())
-    set(8,true);click('保存常用项');assert(saved(8).direct and not saved(7).direct and not saved(2).direct)
-    click('返回常规设置');click('常用项  3/3');assert(check(8):GetChecked() and not check(7):GetChecked())
-    click('清除');assert(not check(8):GetChecked());click('取消并返回');click('常用项  3/3')
-    assert(check(8):GetChecked());set(7,true);click('保存并预览常用页')
-    choose(135);choose(45);choose(180);assert(#messages==0 and #commands==0 and rolls==0)
+    input(4,'/roll');set(6,true);click('取消并返回');click('常用项  3/5');assert(not check(6):GetChecked())
+    set(6,true);click('保存常用项');assert(saved(6).direct and not saved(7).direct and not saved(4).direct)
+    click('返回常规设置');click('常用项  3/5');assert(check(6):GetChecked() and not check(7):GetChecked())
+    clearRow(6);assert(not check(6):GetChecked());click('取消并返回');click('常用项  3/5')
+    assert(check(6):GetChecked());set(7,true);click('保存并预览常用页')
+    choose(-135);choose(-45);choose(180);assert(#messages==0 and #commands==0 and rolls==0)
     addon.settingsWindow:Hide();r3=false;edit.focused=true;edit.kind='PARTY';edit.languageID=7
-    edit.text='未发送的草稿';edit.cursor=3;poll();openFavorites();stick(135);stick(135)
+    edit.text='未发送的草稿';edit.cursor=3;poll();openFavorites();stick(-135);stick(-135)
     assert(label('回中直接发送') and #messages==0);stick(0,0);stick(0,0);checkHome()
     assert(#messages==1 and messages[1].text=='来门口' and messages[1].kind=='PARTY' and messages[1].language==7)
     local function same()assert(edit.text=='未发送的草稿' and edit.cursor==3 and edit.focused)end
-    same();openFavorites();choose(45);checkHome();assert(rolls==1 and #messages==1);same()
+    same();openFavorites();choose(-45);checkHome();assert(rolls==1 and #messages==1);same()
     print('PASS: .39 opt-in UI, old saved rows, automatic commands, edit/clear/cancel/reopen, preview, release once, separate draft')
-    edit.kind='WHISPER';edit.tell='青枫 归舟';openFavorites();choose(135);checkHome();same()
+    edit.kind='WHISPER';edit.tell='青枫 归舟';openFavorites();choose(-135);checkHome();same()
     assert(#messages==2 and messages[2].target=='青枫 归舟' and messages[2].kind=='WHISPER')
-    edit.tell='';openFavorites();choose(135);checkPageDots(2);assert(#messages==2)
-    edit.kind='CHANNEL';edit.target=0;choose(135);checkPageDots(2);assert(#messages==2)
-    edit.target=8;choose(135);checkHome();assert(#messages==3 and messages[3].target==8);same()
-    edit.kind='BN_WHISPER';edit.tell='missing';openFavorites();choose(135);checkPageDots(2)
-    assert(#whispers==0 and #messages==3);edit.tell='Friend';choose(135);checkHome()
+    edit.tell='';openFavorites();choose(-135);checkPageDots(2);assert(#messages==2)
+    edit.kind='CHANNEL';edit.target=0;choose(-135);checkPageDots(2);assert(#messages==2)
+    edit.target=8;choose(-135);checkHome();assert(#messages==3 and messages[3].target==8);same()
+    edit.kind='BN_WHISPER';edit.tell='missing';openFavorites();choose(-135);checkPageDots(2)
+    assert(#whispers==0 and #messages==3);edit.tell='Friend';choose(-135);checkHome()
     assert(#whispers==1 and whispers[1][1]==77 and whispers[1][2]=='来门口');same()
-    openFavorites();reject=true;choose(135);checkPageDots(2);assert(#whispers==2);same()
-    edit.kind='GUILD';choose(135);checkPageDots(2);assert(#messages==4);same();reject=false
-    fail=true;choose(135);stick(0,0);assert(#messages==5);same();checkPageDots(2);fail=false
-    locked=true;choose(135);locked=false;assert(#messages==5);checkPageDots(2)
-    addon.db.diagnosticNoCommands=true;choose(135);addon.db.diagnosticNoCommands=false
-    assert(#messages==5);local row=saved(8);combat=true;Q.Use(8,row,edit);combat=false;assert(#messages==5)
-    edit.focused=false;Q.Use(8,row,edit);edit.focused=true;assert(#messages==5)
-    assert(Q.Save(configured('来门口',false)));local previous=saved(8)
-    assert(Q.Save(configured('来门口',true)));Q.Use(8,previous,edit);assert(#messages==5)
-    assert(Q.Save(configured('来门口','true')));assert(not saved(8).direct)
-    assert(Q.Save(configured('来门口',false)));choose(135);checkHome();assert(#messages==5 and edit.text=='未发送的草稿来门口')
+    openFavorites();reject=true;choose(-135);checkPageDots(2);assert(#whispers==2);same()
+    edit.kind='GUILD';choose(-135);checkPageDots(2);assert(#messages==4);same();reject=false
+    fail=true;choose(-135);stick(0,0);assert(#messages==5);same();checkPageDots(2);fail=false
+    locked=true;choose(-135);locked=false;assert(#messages==5);checkPageDots(2)
+    addon.db.diagnosticNoCommands=true;choose(-135);addon.db.diagnosticNoCommands=false
+    assert(#messages==5);local row=saved(6);combat=true;Q.Use(6,row,edit);combat=false;assert(#messages==5)
+    edit.focused=false;Q.Use(6,row,edit);edit.focused=true;assert(#messages==5)
+    assert(Q.Save(configured('来门口',false)));local previous=saved(6)
+    assert(Q.Save(configured('来门口',true)));Q.Use(6,previous,edit);assert(#messages==5)
+    assert(Q.Save(configured('来门口','true')));assert(not saved(6).direct)
+    assert(Q.Save(configured('来门口',false)));choose(-135);checkHome();assert(#messages==5 and edit.text=='未发送的草稿来门口')
     print('PASS: .39 channel/character and Battle.net delivery, no default recipient, rollback, disabled and stale flags, failure without retry')
     edit.text='未发送的草稿';edit.cursor=3;edit.kind='WHISPER';edit.sticky='WHISPER';edit.tell='青枫 归舟';edit.target=8
     local setter=edit.SetText
@@ -1627,23 +1659,68 @@ do
     local function intact()
         same();assert(edit.kind=='WHISPER' and edit.sticky=='WHISPER' and edit.tell=='青枫 归舟' and edit.target==8)
     end
-    assert(Q.Save(configured('/wave',true)));openFavorites();choose(135);checkHome();intact()
+    assert(Q.Save(configured('/wave',true)));openFavorites();choose(-135);checkHome();intact()
     assert(#commands==1 and commands[1][1]=='/wave' and #messages==5)
-    assert(Q.Save(configured('/p 集合',true)));openFavorites();choose(135);checkHome();intact()
+    assert(Q.Save(configured('/p 集合',true)));openFavorites();choose(-135);checkHome();intact()
     assert(#commands==2 and commands[2][1]=='集合' and commands[2][2]=='PARTY')
-    assert(Q.Save(configured('/wave',true)));fail=true;openFavorites();choose(135);stick(0,0);fail=false
+    assert(Q.Save(configured('/wave',true)));fail=true;openFavorites();choose(-135);stick(0,0);fail=false
     assert(#commands==3);checkPageDots(2);intact()
     local oldAlias=SLASH_SCRIPT1;SLASH_SCRIPT1='/脚本'
     for _,blocked in ipairs({'/cast example','/script example','/run example','/脚本 example'}) do
-        assert(Q.Save(configured(blocked,true)));choose(135);assert(#commands==3);intact();checkPageDots(2)
+        assert(Q.Save(configured(blocked,true)));choose(-135);assert(#commands==3);intact();checkPageDots(2)
     end
     SLASH_SCRIPT1=oldAlias
-    assert(Q.Save(configured('/wave',false)));edit.text='';choose(135);checkHome()
+    assert(Q.Save(configured('/wave',false)));edit.text='';choose(-135);checkHome()
     assert(edit.text=='/wave' and #commands==3 and #messages==5)
     edit.SetText=setter;edit.SendText=nil;addon.HideWheel();Q.Save({})
     C_ChatInfo,C_BattleNet,BNet_GetBNetIDAccount,RandomRoll,IsSecureCmd=prevChat,prevBN,prevLookup,prevRoll,prevSecure
     print('PASS: .39 checked slash requests routed once to native SendText, unchecked and protected paths, channel/draft and cursor recovery')
 end
+-- Change the live UI, never user text, channel routing or drafts.
+do
+    local previous,oldTooltip,oldChannels=GetLocale,GameTooltip,channels
+    local labels={}
+    GameTooltip={SetOwner=function()end,AddLine=function(_,s)labels[#labels+1]=s end,Show=function()end}
+    assert(addon.db.language=='AUTO' and addon.locale=='zhCN')
+    channels={9,'大脚世界频道',false,7,'综合 - 铁炉堡',false,5,'交易 - 城市',false,3,'寻求组队',false}
+    addon.ShowVoiceWheelGUI();click('显示 / 隐藏轮盘预览');assert(label('聊天频道'))
+    click('语言：跟随客户端')
+    assert(addon.db.language=='enUS' and addon.locale=='enUS' and GamepadChatWheelDB.language=='enUS')
+    assert(button('Open wheel settings') and button('Favorites  0/5') and button('Default gold'))
+    for _,name in ipairs({'Chat Channels','Say','Party','Raid','Guild','Whisper','Trade','LFG','BigFoot\nWorld','Tap: edit'}) do
+        assert(label(name),name)
+    end
+    assert(not label('聊天频道') and label('LB') and label('RB'))
+    assert(hub.deleteLabel.text=='↑ Delete' and hub.clearLabel.text=='↓ Clear')
+    local target={SetChatType=edit.SetChatType,SetChannelTarget=edit.SetChannelTarget}
+    for i,id in ipairs({5,3,9})do assert(addon.ApplyChannel(i+5,target) and target.target==id)end
+    channels[3]=true;fire('CHANNEL_UI_UPDATE')
+    assert(label('General') and not label('BigFoot') and addon.ApplyChannel(8,target) and target.target==7)
+    channels[6]=true;fire('CHANNEL_UI_UPDATE')
+    local ok,err=addon.ApplyChannel(8,target);assert(not ok and err=='General is unavailable right now.')
+    addon.Notify(err);assert(calls.error=='ChatCat: '..err)
+    addon.minimapButton.scripts.OnEnter(addon.minimapButton);assert(labels[2]:find('Click to toggle settings'))
+    choose(-90);assert(label('Whispers') and label('Back') and not label('LB') and not label('RB'))
+    stick(90);assert(label('Recent #1'));stick(0,0);choose(-90)
+    click('Favorites  0/5');assert(ChatCatFavoritesPane.shown and button('Back to General'))
+    local valid,why=addon.Favorites.Save({[6]={label='TooLong',text='message'}})
+    assert(not valid and why=='Lower left: Names can have up to 5 characters.')
+    ChatCatFavorite6Name:SetText('Party');ChatCatFavorite6Text:SetText('集合')
+    click('Save and Preview');assert(label('Favorites') and label('Reload') and label('Follow') and label('Roll'))
+    assert(label('Tap: settings'));stick(-135);assert(label('Append to draft') and label('集合'));stick(0,0)
+    click('Back to General');click('Language: English')
+    assert(addon.db.language=='zhCN' and label('常用页') and label('Party') and label('跟随'))
+    assert(addon.Favorites.List()[6].text=='集合' and button('常用项  1/5'))
+    GetLocale=function()return 'enUS' end
+    channels={6,'General - Stormwind City',false,4,'Trade - City',false,8,'Looking For Group',false}
+    addon.ShowWheel(nil,true);assert(label('聊天频道') and label('综合'))
+    for i,id in ipairs({4,8,6})do assert(addon.ApplyChannel(i+5,target) and target.target==id)end
+    click('语言：中文');assert(addon.db.language=='AUTO' and label('Chat Channels') and button('Language: Auto'))
+    GetLocale,GameTooltip,channels=previous,oldTooltip,oldChannels
+    addon.SetLanguage('AUTO');assert(label('聊天频道'));addon.settingsWindow:Hide();addon.Favorites.Save({})
+    print('PASS: instant UI language switch, translated wheel, editor, errors, options and tooltip, bilingual channel resolution and unchanged favorite text')
+end
+
 -- Browse custom tabs & stay in browse mode across LB/RB tab switches.
 do
     local B=addon.Browse
@@ -1654,7 +1731,7 @@ do
     assert(owner and owner['_onstate-combat'])
     local driver=assert(loadstring('return function(self,newstate) '..owner['_onstate-combat']..' end'))()
     local left,right,other,menu,shared,zero=false,false,false,false,false,false
-    local bindings,direct={},0
+    local bindings,direct,clicks={},0,{}
     local lb,rb='PADLSHOULDER','PADRSHOULDER'
     local function forbidden()direct=direct+1;error('add-on must not initiate native tab clicks or focus')end
     -- Native typing focus and the gamepad's A/Send context are independent.
@@ -1810,8 +1887,19 @@ do
     end
     assert(markFrame and barFrame)
 
+    local oldScroll=GamepadScrollBarHint
+    GamepadScrollBarHint=widget()
+    function GamepadScrollBarHint:GetParent()return self.parent end
+    dock.LeftTabHint,dock.RightTabHint=widget(),widget()
+    dock.LeftTabHint:SetAlpha(.75);dock.RightTabHint:Hide()
+    for _,t in ipairs(tabs)do t.ScrollBar={Track={Thumb=widget()}} end
+    local function hints(on)
+        assert(dock.LeftTabHint:GetAlpha()==(on and .75 or 0) and dock.RightTabHint:GetAlpha()==(on and 1 or 0))
+        assert(GamepadScrollBarHint:GetAlpha()==(on and 1 or 0) and not dock.RightTabHint.shown)
+    end
     local function selectTab(n,dirty)
         dock.selected=tabs[n]
+        GamepadScrollBarHint.parent=dock.selected.ScrollBar.Track.Thumb
         -- The new chat panel can be selected before its edit box becomes visible.
         nav.active,nav.button=dock.selected,dock.selected
         for i,t in ipairs(tabs) do
@@ -1825,8 +1913,9 @@ do
         if f~=owner then return oldSet(f,priority,key,target,button)end
         if combat then blockedWrites=blockedWrites+1;error('lockdown')end
         assert(priority and (key==lb or key==rb) and not bindings[key])
-        assert(_G[target] and button=='LeftButton' and target:match('^ChatFrame%d+Tab$'))
-        bindings[key]=target
+        assert(_G[target] and button=='LeftButton')
+        if B.Active() then assert(target:match('^ChatFrame%d+Tab$')) else assert(_G[target]==owner) end
+        bindings[key],clicks[key]=target,button
     end
     function ClearOverrideBindings(f)
         if f~=owner then return oldClear(f)end
@@ -1846,6 +1935,10 @@ do
         assert(bindings[lb]==(a and tabName(a)) and bindings[rb]==(b and tabName(b)))
         assert(w.shown and binding==guard and direct==0)
     end
+    local function expectPages()
+        assert(not B.Active() and _G[bindings[lb]]==owner and _G[bindings[rb]]==owner)
+        assert(w.shown and binding==guard and direct==0)
+    end
     local function enterBrowse()
         r3=true;frame(.05);frame(.22);frame(.22);assert(B.Active() and w.alpha==0 and padLive())
         r3=false;frame(.05);assert(B.Active() and not hub.shown and padLive())
@@ -1854,20 +1947,29 @@ do
         local old=dock.selected;left=key==lb;right=key==rb;frame()
         assert(dock.selected==old and direct==0)
         left=false;right=false
+        if _G[bindings[key]]==owner then owner.scripts.OnClick(owner,clicks[key],false) end
         for i=1,#tabs do if tabName(i)==bindings[key] then selectTab(i,dirty);break end end
         frame()
     end
 
-    r3=false;selectTab(1);poll();expectTabs(nil,2)
-    tap(rb);expectTabs(1,3)
-    assert(t4.editBox:HasFocus() and nav.button==t4.editBox and nav.moves==1,'RB must restore native A/Send, not just typing focus')
+    r3=false;selectTab(1);poll();expectPages();hints(false)
+    tap(rb);checkPageDots(2);expectPages();hints(false)
+    tap(lb);checkPageDots(1);assert(nav.moves==0 and dock.selected==t1)
+    tap(lb);checkPageDots(2);tap(rb);checkPageDots(1)
+    local thumb=GamepadScrollBarHint.parent
+    GamepadScrollBarHint.parent=widget();frame();assert(GamepadScrollBarHint:GetAlpha()==1)
+    GamepadScrollBarHint.parent=thumb;frame();hints(false)
+    addon.HideWheel();hints(true);poll();hints(false)
+    selectTab(2);frame();expectPages();tap(lb);checkPageDots(2);assert(dock.selected==t4)
+    assert(t4.editBox:HasFocus() and nav.button==t4.editBox and nav.moves==1,'restore native A/Send, not just typing focus')
     nav.button=t4;frame();frame();assert(nav.button==t4 and nav.moves==1,'do not fight manual navigation')
-    tap(lb);expectTabs(nil,2);assert(nav.button==t1.editBox and nav.moves==2)
+    selectTab(1);frame();expectPages();assert(nav.button==t1.editBox and nav.moves==2)
     selectTab(2);nav.active=widget();frame();assert(nav.moves==2,'do not steal another panel')
     selectTab(1);nav.button=t1.editBox;frame();assert(nav.moves==2,'already selected')
 
     -- Enter browse mode on ChatFrame1, then RB through custom tabs: stay in browse mode & show arrow on every custom tab!
-    enterBrowse();assert(markFrame.shown and barFrame.labels[1].text=='综合乙-甲服')
+    enterBrowse();hints(true);expectTabs(nil,2);assert(markFrame.shown and barFrame.labels[1].text=='综合乙-甲服')
+    _G[tabName(2)].disabled=true;frame();expectTabs(nil,nil);_G[tabName(2)].disabled=false;frame();expectTabs(nil,2)
     assert(not t1.allowed and not t1.navInfo.currentScrollFrame)
 
     -- RB -> ChatFrame4 (custom tab whose own rect returns nil when primary ChatFrame1 is hidden; inherits dock.primary rect!)
@@ -1889,14 +1991,14 @@ do
     -- Leaving browse keeps this same tab and re-arms both shoulders only on release.
     r3=true;frame(.05);frame(.42);expectTabs(nil,nil)
     assert(not B.Active() and t4.allowed and not markFrame.shown and not next(padBinds) and w.alpha==1)
-    r3=false;frame(.05);expectTabs(1,3);assert(dock.selected==t4 and not hub.shown)
+    r3=false;frame(.05);expectPages();hints(false);assert(dock.selected==t4 and not hub.shown)
     enterBrowse();expectTabs(1,3)
     -- D-pad Left (Whisper) works on user-created tab after LB/RB switch (proving marker + markedKey are live) and returns to wheel on t4.
     local oldTell,oldText=t4.editBox.tell,t4.editBox.text
     padGuard.scripts.OnClick(padGuard,'LeftButton',true);padGuard.scripts.OnClick(padGuard,'LeftButton',false)
     assert(not B.Active() and w.alpha==1 and t4.editBox.kind=='WHISPER' and t4.editBox.tell=='自建丙')
     assert(t4.editBox.text==oldText and nav.button==t4.editBox,'browse reply must retain the native send context')
-    t4.editBox:SetText('打完字按A');frame()
+    t4.editBox:SetText('打完字按A');frame();expectPages();hints(false)
     assert(nav:GetCurrentButton()==nav:GetActiveFrame().editBox and nav.button.tell=='自建丙' and nav.button.text=='打完字按A')
     t4.editBox.tell,t4.editBox.text=oldTell,oldText
     print('PASS: LB/RB restores native A/Send once for the focused chat edit box, including a browse whisper after typing')
@@ -1965,7 +2067,7 @@ do
     undocked.editBox=setmetatable({chatFrame=undocked,focused=true,text='浮窗草稿',kind='SAY',tell=''},{__index=edit})
     undocked:push('浮窗甲',501);undocked:push('浮窗乙',502);undocked:render()
     t1.editBox.focused=false;frame();assert(not w.shown and not B.Active() and not next(padBinds) and not next(bindings))
-    ACTIVE_CHAT_EDIT_BOX=undocked.editBox;poll();assert(w.shown and not next(bindings))
+    ACTIVE_CHAT_EDIT_BOX=undocked.editBox;poll();expectPages();hints(true)
     enterBrowse();assert(B.Active() and markFrame.shown and barFrame.labels[1].text=='浮窗乙-甲服')
     assert(near(markFrame.point[4],897.5) and near(markFrame.point[5],405))
     choose(90);undocked:render();frame(.05);assert(markFrame.shown and barFrame.labels[1].text=='浮窗甲-甲服')
@@ -1977,6 +2079,7 @@ do
     assert(not w.shown and not B.Active() and not next(bindings) and not next(padBinds) and not binding and blockedWrites==0)
     combat=false;driver(owner,'idle');combatState(guard,'idle');w.scripts.OnEvent(w,'PLAYER_REGEN_ENABLED')
     assert(t4.allowed and t4.navInfo.currentScrollFrame==t4)
+    hints(true);GamepadScrollBarHint=oldScroll
     for i,t in ipairs(tabs)do assert(t.editBox.text=='草稿'..i and t.editBox.tell=='对象'..i);_G[tabName(i)]=nil end
     assert(direct==0 and blockedWrites==0)
     GENERAL_CHAT_DOCK,ACTIVE_CHAT_EDIT_BOX,ChatFrameUtil,C_GamePad=oldDock,oldEdit,oldChat,oldPad
@@ -2016,7 +2119,7 @@ do
     end
     -- Exercise load-on-demand and a Finder already loaded before ChatCat.
     local initial=#frames
-    assert(loadfile('Browse.lua'))(addonName,{})
+    assert(loadfile('Browse.lua'))(addonName,{L=addon.L})
     local listener=frames[initial+1]
     assert(listener.events.ADDON_LOADED and #frames==initial+1)
     LFGParentFrame,LFGBrowseFrame,LFGPARENT_BROWSING_TAB_INDEX=parent,browser,2
@@ -2065,7 +2168,7 @@ do
     parent.shown=false;browser:Hide();hidden();event('LFG_LIST_SEARCH_RESULT_UPDATED',81);hidden()
     parent.shown=true;browser:Show();visible('青枫 归舟')
     browser.scripts={};local n=#frames
-    assert(loadfile('Browse.lua'))(addonName,{})
+    assert(loadfile('Browse.lua'))(addonName,{L=addon.L})
     assert(#frames==n+2 and frames[n+2].shown and frames[n+2].labels[1].text=='青枫 归舟')
     assert(binds==bindingsBefore and clears==clearsBefore and not next(padBinds) and not addon.Browse.Active())
     LFGParentFrame,LFGBrowseFrame,C_LFGList=savedParent,savedBrowse,savedAPI
@@ -2173,7 +2276,9 @@ do
     C_PartyInfo={InviteUnit=function(who)invites[#invites+1]=who end,CanInvite=function()return can end,
         IsPartyFull=function()return full end}
     local first=#frames+1
-    assert(loadfile('Browse.lua'))(addonName,{GetActiveEditBox=getEdit})
+    local finder={db={},GetActiveEditBox=getEdit}
+    assert(loadfile('Locale.lua'))(addonName,finder)
+    assert(loadfile('Browse.lua'))(addonName,finder)
     listener,plate=frames[first],frames[first+1];disabled()
     local hint=plate.labels[2]
     local function expect(x,y,action)
@@ -2187,6 +2292,9 @@ do
     end
     selectID(10);expect('PAD3','PAD4','邀请玩家')
     local before=writes;tick();tick();assert(writes==before)
+    finder.SetLanguage('enUS');tick()
+    assert(hint:GetText():find('Invite player') and hint:GetText():find('Search again') and writes==before)
+    finder.SetLanguage('AUTO');tick();expect('PAD3','PAD4','邀请玩家')
     key('PAD3',true);key('PAD3',true);assert(#invites==1 and invites[1]=='雾凇 山月')
     selectID(21);disabled();assert(#tells==0);held[base+2]=false;tick()
     expect('PAD3','PAD4','密语队长');click('PAD3')
@@ -2236,5 +2344,6 @@ do
     print('PASS: finder stale identity/type, native permissions, combat, menus, tab switches, rollback and queued-input cleanup')
 end
 
+assert(loadfile('tests/locale.lua'))(addonName,widget)
 assert(loadfile('tests/friends.lua'))(addonName,widget,frames)
 assert(loadfile('tests/radial.lua'))(addonName,addon,methods,frames)

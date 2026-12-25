@@ -1,7 +1,8 @@
 -- ChatCat session and persisted preferences. Keep the old SavedVariables key
 -- so upgrading doesn't need to touch the user's WTF folder.
 local packageName, addon = ...
-addon.VERSION = '1.0.0-zhCN.50'
+local L = addon.L
+addon.VERSION = '1.0.0-zhCN.53'
 addon.art = 'Interface\\AddOns\\' .. packageName .. '\\Textures\\'
 local host = CreateFrame('Frame')
 local function preferences()
@@ -29,11 +30,18 @@ local function preferences()
     s.customPositionUiparentV071, s.opacityMigratedV055 = true, true
     s.autoOpen, s.nativeLayout = s.autoOpen ~= false, s.nativeLayout ~= false
     s.minimapHidden, s.exclusiveR3 = s.minimapHidden == true, nil
+    -- The top diagonals now belong to Reload and Roll. Move the old rows
+    -- straight down on the same side, preserving the explicit direct flag.
+    local favorites = s.favorites
+    if type(favorites) == 'table' then
+        if not favorites[6] then favorites[6], favorites[8] = favorites[8], nil end
+        if not favorites[4] then favorites[4], favorites[2] = favorites[2], nil end
+    end
     return s
 end
 
 function addon.Notify(text)
-    if UIErrorsFrame and text then UIErrorsFrame:AddMessage('ChatCat：' .. text, 1, .72, .31) end
+    if UIErrorsFrame and text then UIErrorsFrame:AddMessage(L.Prefix .. text, 1, .72, .31) end
 end
 
 -- One lightweight drag surface for the settings title and wheel preview.
@@ -105,6 +113,7 @@ host:SetScript('OnEvent', function(frame, _, name)
     if name ~= packageName then return end
     frame:UnregisterEvent('ADDON_LOADED')
     addon.db = preferences()
+    addon.SetLanguage(addon.db.language)
     addon.Whispers.Listen()
     addon.InitializeWheel()
     host:SetScript('OnUpdate', tick)
@@ -117,7 +126,7 @@ end)
 
 -- The only persisted values here are character names (including realm) and
 -- BattleTags. Never keep message bodies, Real ID names or session account IDs.
-local W = { limit = 8 }
+local W = { limit = 7 }
 addon.Whispers = W
 local function valid(s)
     return not (issecretvalue and issecretvalue(s)) and type(s) == 'string'
@@ -227,8 +236,8 @@ local function findTellName(info)
         verified = consider(info.battleTag,false) or consider(alternate,false)
     end
     if verified then return verified,true end
-    if conflict then return nil,false,'战网返回了不同的账号，已阻止切换（A2）' end
-    if not primary then return nil,false,'战网未提供可确认的聊天名称（A1）' end
+    if conflict then return nil,false,L.AccountConflict end
+    if not primary then return nil,false,L.MissingAccountName end
     -- The native friends pane passes this exact value to SendBNetTell. Only
     -- allow that path when autocomplete has not produced an ID yet.
     return primary,false
@@ -255,7 +264,7 @@ local function openBNet(info,edit)
         end
     end
     if not verified then
-        return false, native and '原生战网密语没有切换成功（A3）' or '当前输入框并非原生密语框（A4）'
+        return false, native and L.NativeWhisperFailed or L.WrongEditBox
     end
     -- A verified account can still be selected in a secondary chat window.
     edit:SetTellTarget(target)
@@ -275,10 +284,10 @@ function W.Apply(name,edit,expectedID)
             -- retarget a whisper to another account with a matching label.
             if not f then f = query(C_BattleNet and C_BattleNet.GetAccountInfoByID, expectedID) end
             if not f or f.bnetAccountID ~= expectedID or battleTag(f) ~= name then
-                return false, '战网账号无法核实，未切换密语'
+                return false, L.AccountNotVerified
             end
         end
-        if not f then return false, '战网好友列表尚未匹配到此人，请稍后重试' end
+        if not f then return false, L.FriendNotFound end
         local title = query(C_BattleNet.GetDefaultTitleWhisperTarget,f.bnetAccountID)
         if not valid(title) then return openBNet(f,edit) end
         target = title
@@ -290,7 +299,7 @@ function W.Apply(name,edit,expectedID)
 end
 
 -- Resolve delayed Battle.net data in arrival order, not callback order. Only
--- the eight persisted names have a rank; no message body is captured by timers.
+-- the persisted names have a rank; no message body is captured by timers.
 local arrival, lastResolved, rank, pending = 0, 0, {}, {}
 local function record(sender, seq)
     if not valid(sender) then return end

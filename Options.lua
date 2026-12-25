@@ -1,18 +1,31 @@
 -- ChatCat | Settings. Each field owns its readback and user action.
 local addonName, addon = ...
+local L = addon.L
 local window, refreshControls
+-- Repaint static captions in place. Never rebuild the window or rewrite
+-- user-entered text when changing languages.
+local captions = {}
+local function setCaption(item, key)
+    if key == '' or key == addonName or key == 'X' then item:SetText(key); return end
+    captions[item] = key
+    item:SetText(key == 'VersionHint' and L[key]:format(addon.VERSION) or L[key])
+end
+function addon.RefreshOptionText()
+    for item, key in pairs(captions) do setCaption(item, key) end
+    if refreshControls then refreshControls() end
+end
 local function at(widget, parent, x, y)
     widget:SetPoint('TOPLEFT', parent, 'TOPLEFT', x, y)
     return widget
 end
-local function Line(host, text, x, y, style)
+local function Line(host, key, x, y, style)
     local item = host:CreateFontString(nil, 'OVERLAY', style or 'GameFontNormal')
-    item:SetText(text)
+    setCaption(item, key)
     return at(item, host, x, y)
 end
-local function Button(host, x, y, width, text, click)
+local function Button(host, x, y, width, key, click)
     local item = CreateFrame('Button', nil, host, 'UIPanelButtonTemplate')
-    item:SetText(text)
+    setCaption(item, key)
     item:SetSize(width, 27)
     item:SetScript('OnClick', click)
     return at(item, host, x, y)
@@ -34,7 +47,7 @@ function addon.RefreshOptions()
     if refreshControls then refreshControls() end
 end
 
--- The three spare sectors share one parchment icon. Edits stay local until
+-- The spare sectors share one parchment icon. Edits stay local until
 -- Save; closing this pane never discards an already saved binding.
 local function makeFavoriteSettings(root, general)
     local Q = addon.Favorites
@@ -61,7 +74,7 @@ local function makeFavoriteSettings(root, general)
         local ok, err = Q.Save(values)
         if not ok then status:SetText('|cffff9678'..err..'|r'); return end
         refreshControls()
-        status:SetText('|cff9ed898常用项已保存。|r')
+        status:SetText('|cff9ed898'..L.Saved..'|r')
         if preview then addon.PreviewFavorites() end
     end
     local function input(id,x,y,width,limit)
@@ -73,20 +86,20 @@ local function makeFavoriteSettings(root, general)
         f:SetScript('OnEnterPressed',function(self) self:ClearFocus() end)
         return f
     end
-    Line(pane,'常用页  ·  自定义常用项',26,-161,'GameFontNormalLarge')
-    Button(pane,482,-155,132,'返回常规设置',close)
-    Line(pane,'正右固定为 Roll 点（1–100）。以下三个位置可独立设置，留空则隐藏。',26,-199,'GameFontHighlightSmall')
-    Line(pane,'方向',27,-238)
-    Line(pane,'名称（限 5 字）',111,-238)
-    Line(pane,'常用语或 /命令',228,-238)
-    Line(pane,'直接发送',468,-238)
+    Line(pane,'Customize',26,-161,'GameFontNormalLarge')
+    Button(pane,482,-155,132,'BackToSettings',close)
+    Line(pane,'FixedSlots',26,-194,'GameFontHighlightSmall')
+    Line(pane,'Direction',27,-222)
+    Line(pane,'Name',111,-222)
+    Line(pane,'Content',228,-222)
+    Line(pane,'DirectSend',468,-222)
     for i,spec in ipairs(Q.slots) do
-        local y, slot = -266-(i-1)*51, spec[1]
+        local y, slot = -245-(i-1)*39, spec[1]
         local icon = pane:CreateTexture(nil,'ARTWORK')
         icon:SetTexture(addon.art..'commands_favorite.tga')
-        icon:SetSize(35,35)
-        at(icon,pane,23,y+4)
-        Line(pane,spec[2],65,y-7,'GameFontHighlight')
+        icon:SetSize(30,30)
+        at(icon,pane,18,y+2)
+        Line(pane,spec[2],51,y-7,'GameFontHighlightSmall')
         local row = { label=input(slot..'Name',115,y,92,Q.nameLimit),
                       text=input(slot..'Text',232,y,218,Q.byteLimit) }
         rows[slot] = row
@@ -103,17 +116,17 @@ local function makeFavoriteSettings(root, general)
             direct:SetEnabled(not forced)
         end
         row.text:SetScript('OnTextChanged',row.sync)
-        Button(pane,548,y,64,'清除',function()
+        Button(pane,548,y,64,'Clear',function()
             row.label:SetText('');row.text:SetText('');row.sync();unfocus()
-            status:SetText('保存后，该位置将留空。')
+            status:SetText(L.EmptyOnSave)
         end)
     end
-    Line(pane,'勾选后，摇杆回中只发送该项内容，不会连同已有草稿一起发出。',26,-427,'GameFontHighlightSmall')
-    Line(pane,'不勾选则填入聊天框，等你确认。预览时不会发送。',26,-452,'GameFontHighlightSmall')
-    Line(pane,'内容最多 255 字节。示例：名称填「集合」，内容填「我到门口了，等你们。」',26,-477,'GameFontDisableSmall')
-    Button(pane,26,-537,176,'保存常用项',function() save(false) end)
-    Button(pane,220,-537,190,'保存并预览常用页',function() save(true) end)
-    Button(pane,428,-537,184,'取消并返回',close)
+    Line(pane,'DirectHelp',26,-439,'GameFontHighlightSmall')
+    Line(pane,'DraftHelp',26,-460,'GameFontHighlightSmall')
+    Line(pane,'Example',26,-481,'GameFontDisableSmall')
+    Button(pane,26,-537,176,'Save',function() save(false) end)
+    Button(pane,220,-537,190,'SavePreview',function() save(true) end)
+    Button(pane,428,-537,184,'Cancel',close)
     pane:SetScript('OnHide',unfocus)
     return function()
         local items = Q.List()
@@ -135,6 +148,10 @@ local function makeGeneral(root)
     local page = CreateFrame('Frame', nil, root)
     page:SetAllPoints(root)
     local openFavorites, closeFavorites = makeFavoriteSettings(root, page)
+    function addon.OpenFavoriteSettings()
+        addon.ShowVoiceWheelGUI()
+        openFavorites()
+    end
     local function readback(fn) fields[#fields+1] = fn end
     refreshControls = function()
         syncing = true
@@ -190,7 +207,7 @@ local function makeGeneral(root)
             slider:SetEnabled(not locked)
             local n = math.floor(db[key]*units+.5)
             slider:SetValue(n)
-            indicator:SetText(locked and '同步' or n .. (px and ' 像素' or '%'))
+            indicator:SetText(locked and L.Synced or n .. (px and L.Pixels or '%'))
         end)
     end
     local function cycle(key, x, y, names, choices)
@@ -207,41 +224,47 @@ local function makeGeneral(root)
         end)
         readback(function()
             cycleButton:SetEnabled(not db.nativeLayout)
-            local synced = key=='theme' and names[1] or '原生主轮盘'
-            cycleButton:SetText(db.nativeLayout and synced or names[current()])
+            local synced = key=='theme' and names[1] or 'NativeWheel'
+            cycleButton:SetText(L[db.nativeLayout and synced or names[current()]])
         end)
     end
-    Line(page,'常规设置',26,-163,'GameFontNormalLarge')
-    toggle(26,-202,'在聊天框输入时自动打开轮盘','autoOpen')
-    toggle(342,-157,'跟随原生主轮盘的位置、大小和配色','nativeLayout',false,addon.RefreshWheel)
+    Line(page,'Settings',26,-163,'GameFontNormalLarge')
+    local nextLanguage = {AUTO='enUS', enUS='zhCN', zhCN='AUTO'}
+    local languageLabels = {AUTO='LanguageAuto', enUS='LanguageEnglish', zhCN='LanguageChinese'}
+    local language = Button(page,132,-156,190,'',function()
+        addon.SetLanguage(nextLanguage[db.language])
+    end)
+    readback(function() language:SetText(L[languageLabels[db.language]]) end)
+    toggle(26,-202,'AutoOpen','autoOpen')
+    toggle(342,-157,'MatchNative','nativeLayout',false,addon.RefreshWheel)
     local quick = Button(page,342,-193,255,'',openFavorites)
     readback(function()
         local _, count = addon.Favorites.List()
-        quick:SetText(('常用项  %d/%d'):format(count,#addon.Favorites.slots))
+        quick:SetText(L.FavoriteCount:format(count,#addon.Favorites.slots))
     end)
-    range('scale','轮盘大小',26,-250,60,160,5,true)
-    range('opacity','轮盘不透明度',26,-323,35,100,5,true)
-    Line(page,'选中区域颜色',26,-396)
-    cycle('theme',26,-420,{'原生金色','冰蓝','赤红','翡翠绿'})
-    range('guiOpacity','设置窗口不透明度',26,-465,45,100,5,false)
-    Line(page,'轮盘位置',342,-237)
-    cycle('placement',342,-259,{'屏幕中央','聊天框上方','自定义位置'},{'CENTER','CHAT','CUSTOM'})
-    local reset = Button(page,342,-294,255,'重置为屏幕中央',function()
+    range('scale','WheelSize',26,-250,60,160,5,true)
+    range('opacity','WheelOpacity',26,-323,35,100,5,true)
+    Line(page,'Highlight',26,-396)
+    cycle('theme',26,-420,{'Gold','Blue','Red','Green'})
+    range('guiOpacity','SettingsOpacity',26,-465,45,100,5,false)
+    Line(page,'Position',342,-237)
+    cycle('placement',342,-259,{'Center','AboveChat','Custom'},{'CENTER','CHAT','CUSTOM'})
+    local reset = Button(page,342,-294,255,'CenterWheel',function()
         db.x, db.y, db.placement = 0, 0, 'CENTER'
         apply(addon.RefreshWheel)
     end)
     readback(function() reset:SetEnabled(not db.nativeLayout) end)
-    toggle(342,-341,'显示小地图图标','minimapHidden',true,addon.RefreshMinimap)
-    range('minimapGap','小地图图标间距',342,-394,0,20,1,false)
-    Button(page,342,-461,255,'恢复小地图图标',function()
+    toggle(342,-341,'ShowMinimap','minimapHidden',true,addon.RefreshMinimap)
+    range('minimapGap','MinimapGap',342,-394,0,20,1,false)
+    Button(page,342,-461,255,'RestoreMinimap',function()
         db.minimapAngle, db.minimapGap, db.minimapHidden = 225, 6, false
         apply(addon.RefreshMinimap)
     end)
-    Button(page,26,-532,255,'显示 / 隐藏轮盘预览',function()
+    Button(page,26,-532,255,'Preview',function()
         if addon.preview then addon.HideWheel() else addon.ShowWheel(nil,true) end
     end)
-    Button(page,342,-532,255,'将设置窗口移回中央',function() position(0,0) end)
-    Line(page,'右摇杆回中确认，向下翻页。短按 R3 编辑，长按浏览。关闭同步后可拖动预览轮盘。',26,-575,'GameFontHighlightSmall')
+    Button(page,342,-532,255,'CenterSettings',function() position(0,0) end)
+    Line(page,'Controls',26,-575,'GameFontHighlightSmall')
     return closeFavorites
 end
 
@@ -251,9 +274,9 @@ local function launcher()
     pane:SetSize(620,350)
     pane:Hide()
     Line(pane,addonName,24,-24,'GameFontNormalLarge')
-    Line(pane,'调整聊天轮盘、常用项和小地图入口。',24,-58,'GameFontHighlight')
-    Button(pane,24,-94,236,'打开轮盘设置',addon.ShowVoiceWheelGUI)
-    Button(pane,24,-132,236,'重置设置窗口位置',function() position(0,0); addon.ShowVoiceWheelGUI() end)
+    Line(pane,'SettingsDescription',24,-58,'GameFontHighlight')
+    Button(pane,24,-94,236,'OpenSettings',addon.ShowVoiceWheelGUI)
+    Button(pane,24,-132,236,'ResetSettings',function() position(0,0); addon.ShowVoiceWheelGUI() end)
     if Settings and Settings.RegisterAddOnCategory and Settings.RegisterCanvasLayoutCategory then
         addon.settingsCategory = Settings.RegisterCanvasLayoutCategory(pane, addonName)
         Settings.RegisterAddOnCategory(addon.settingsCategory)
@@ -288,8 +311,8 @@ function addon.InitializeOptions()
     mark:SetSize(104,104)
     at(mark,window,54,-17)
     Line(window,addonName,194,-32,'GameFontNormalLarge')
-    Line(window,'魔兽世界：无限  ·  手柄聊天轮盘',194,-63,'GameFontHighlight')
-    Line(window,'v'..addon.VERSION..'    ·    拖动标题栏移动窗口',194,-94,'GameFontDisableSmall')
+    Line(window,'Subtitle',194,-63,'GameFontHighlight')
+    Line(window,'VersionHint',194,-94,'GameFontDisableSmall')
     local title = at(CreateFrame('Frame',nil,window),window,0,0)
     title:SetSize(590,135)
     title:EnableMouse(true)

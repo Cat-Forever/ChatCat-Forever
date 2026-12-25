@@ -132,7 +132,7 @@ local function shown(plate,parent,who,x,y)
     if y then assert(mapped[y] and q.shown and q.key==y and q.text=='组队邀请' and not plate.note.shown)
     else assert(not mapped[x=='PAD3' and 'PAD4' or 'PAD3'] and not q.shown and plate.note.shown and plate.note.text:find('暂不可邀请')) end
 end
-load('Core.lua');load('Browse.lua')
+load('Locale.lua');load('Core.lua');load('Browse.lua')
 app.Browse.WatchFriends();local loader=frames[#frames]
 assert(loader.events.ADDON_LOADED)
 FRIENDS_BUTTON_TYPE_WOW,FRIENDS_BUTTON_TYPE_BNET,FRIEND_TAB_FRIENDS=3,2,1
@@ -152,6 +152,9 @@ manager.active=FriendsFrame; FriendsListFrame:Show()
 assert(plate.shown and not next(mapped) and plate.labels[2].text:find('请选择'))
 held[3]=true;FriendsFrame_SelectFriend(3,2);inactive(plate);held[3]=false;tick(watch)
 shown(plate,FriendsFrame,friend.name,'PAD3','PAD4');assert(mapped.PAD3.target==send)
+app.SetLanguage('enUS');tick(watch)
+assert(plate.prompts[1].text=='Whisper friend' and plate.prompts[2].text=='Invite to group' and plate.labels[1].text==friend.name)
+app.SetLanguage('AUTO');tick(watch);shown(plate,FriendsFrame,friend.name,'PAD3','PAD4')
 press('PAD3');assert(box.target==friend.name and box.kind=='WHISPER');inactive(plate)
 box.focus=false;tick(watch);fire('PAD4',true);fire('PAD4',true);fire('PAD4',false)
 assert(#invitations==1 and invitations[1]=='wow:青枫 归舟')

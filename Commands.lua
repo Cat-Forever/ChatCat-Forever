@@ -1,23 +1,33 @@
 -- Live channels, built-in actions and opt-in direct favorites.
 local _, addon = ...
+local L = addon.L
 
+-- Channel identities come from the game, not the user's display language.
 addon.channels = {
-    { name = "说",           type = "SAY",     icon = "say" },
-    { name = "队伍",         type = "PARTY",   icon = "party" },
-    { name = "团队",         type = "RAID",    icon = "raid" },
-    { name = "公会",         type = "GUILD",   icon = "guild" },
-    { name = "密语",         type = "WHISPER_PAGE", icon = "reply" },
-    { name = "交易",         type = "CHANNEL", icon = "trade",   alias = "Trade" },
-    { name = "大脚世界频道", type = "CHANNEL", icon = "general", exact = true },
-    { name = "寻求组队",     type = "CHANNEL", icon = "groupfinder", alias = "LookingForGroup" },
+    { key = "Say",     type = "SAY",     icon = "say" },
+    { key = "Party",   type = "PARTY",   icon = "party" },
+    { key = "Raid",    type = "RAID",    icon = "raid" },
+    { key = "Guild",   type = "GUILD",   icon = "guild" },
+    { key = "Whisper", type = "WHISPER_PAGE", icon = "reply" },
+    { key = "Trade",   type = "CHANNEL", icon = "trade", names = {"交易", "Trade"} },
+    { key = "LFG",     type = "CHANNEL", icon = "groupfinder",
+      names = {"寻求组队", "尋求組隊", "LookingForGroup", "Looking For Group"} },
+    { key = "World",   type = "CHANNEL", icon = "general", exact = true, names = {"大脚世界频道"},
+      fallback = { key = "General", names = {"综合", "綜合", "General"} } },
 }
 
+local function matches(spec, label)
+    for _,name in ipairs(spec.names) do
+        if label == name then return true end
+    end
+end
 local function channelNumber(spec)
     if not GetChannelList then
         if not GetChannelName then return end
-        local n = GetChannelName(spec.name)
-        if (not n or n == 0) and spec.alias then n = GetChannelName(spec.alias) end
-        if type(n) == 'number' and n > 0 then return n end
+        for _,name in ipairs(spec.names) do
+            local n, actual = GetChannelName(name)
+            if type(n) == 'number' and n > 0 and (not spec.exact or not actual or actual == name) then return n end
+        end
         return
     end
     local rows = {GetChannelList()}
@@ -26,10 +36,10 @@ local function channelNumber(spec)
     for i = 1, #rows, stride do
         local n, label = rows[i], rows[i+1]
         if type(label) == 'string' and type(n) == 'number' and n > 0 and rows[i+2] ~= true then
-            if label == spec.name or label == spec.alias then return n end
+            if matches(spec, label) then return n end
             if not spec.exact and not regional then
                 local base = label:match('^(.-)%s*%-%s*.+$')
-                if base and (base == spec.name or base == spec.alias) then regional = n end
+                if base and matches(spec, base) then regional = n end
             end
         end
     end
@@ -44,7 +54,11 @@ function addon.ChannelAvailable(i)
     local kind = ch.type
     if kind == 'CHANNEL' then
         local n = channelNumber(ch)
-        return n ~= nil, n
+        if not n and ch.fallback then
+            ch = ch.fallback
+            n = channelNumber(ch)
+        end
+        return n ~= nil, n, ch.key
     end
     if kind == 'PARTY' then return membership(IsInGroup) end
     if kind == 'RAID' then return membership(IsInRaid) end
@@ -54,8 +68,8 @@ end
 function addon.ApplyChannel(i, box)
     local spec = addon.channels[i]
     if not (spec and box and box.SetChatType) or spec.type == 'WHISPER_PAGE' then return false end
-    local allowed, channel = addon.ChannelAvailable(i)
-    if not allowed then return false, '当前无法使用「' .. spec.name .. '」频道' end
+    local allowed, channel, key = addon.ChannelAvailable(i)
+    if not allowed then return false, L.ChannelUnavailable:format(L[key or spec.key]) end
     if channel then
         if not box.SetChannelTarget then return false end
         box:SetChannelTarget(channel)
@@ -69,8 +83,8 @@ end
 -- A roll is requested from the game, never synthesized locally. Never retry a
 -- call after it throws: the client might have accepted the roll already.
 local function roll(low, high)
-    if type(RandomRoll) ~= 'function' then return '当前客户端无法掷骰子' end
-    if RandomRoll(low or 1, high or 100) == false then return 'Roll 点失败，请稍后再试' end
+    if type(RandomRoll) ~= 'function' then return L.RollUnavailable end
+    if RandomRoll(low or 1, high or 100) == false then return L.RollFailed end
 end
 
 -- These built-ins have dedicated game APIs. They never enter the chat editor.
@@ -78,13 +92,13 @@ local actions = {
     ROLL = roll,
     FOLLOW = function()
         if not (UnitExists and UnitExists('target') and UnitIsPlayer and UnitIsPlayer('target')) then
-            return '请先选中要跟随的玩家'
+            return L.SelectFollowTarget
         end
-        if not FollowUnit then return '此客户端无法跟随目标' end
-        if FollowUnit('target') == false then return '无法跟随当前目标' end
+        if not FollowUnit then return L.FollowUnavailable end
+        if FollowUnit('target') == false then return L.FollowFailed end
     end,
     RELOAD = function()
-        if not ReloadUI then return '当前不能重载界面' end
+        if not ReloadUI then return L.ReloadUnavailable end
         ReloadUI()
     end,
 }
@@ -93,13 +107,13 @@ function addon.ExecuteCommand(id, low, high)
     if (InCombatLockdown and InCombatLockdown()) or not actions[id] then return false end
     local ok, message = pcall(actions[id], low, high)
     if ok and not message then return true end
-    addon.Notify(ok and message or '当前无法执行该命令')
+    addon.Notify(ok and message or L.CommandUnavailable)
     return false
 end
 
 -- Favorites are stored by physical sector. Deleting a row must not move the
 -- other entries. Missing or non-boolean direct flags never opt a user in.
-local Q = { slots = { {8,'左上'}, {2,'右上'}, {7,'正左'} }, nameLimit=5, byteLimit=255 }
+local Q = { slots = { {7,'Left'}, {6,'LowerLeft'}, {5,'Down'}, {4,'LowerRight'}, {3,'Right'} }, nameLimit=5, byteLimit=255 }
 addon.Favorites = Q
 local function plain(value)
     if type(value) ~= 'string' or value:find('[%c|]') then return nil end
@@ -120,7 +134,7 @@ local function builtin(content)
             lo, hi = tonumber(a), tonumber(b)
         end
         if not lo or not hi or lo<1 or lo>=hi or hi>1000000 then
-            return nil, nil, nil, '请使用 /roll、/roll 20 或 /roll 1 100 等有效范围'
+            return nil, nil, nil, L.InvalidRoll
         end
         return 'ROLL', lo, hi
     end
@@ -131,11 +145,11 @@ function Q.AlwaysDirect(text)
 end
 local function describe(value)
     local title, content = plain(value.label), plain(value.text)
-    if not title or not content then return nil, '不能包含换行、控制符或竖线' end
+    if not title or not content then return nil, L.InvalidCharacters end
     if title=='' and content=='' then return nil end
-    if title=='' or content=='' then return nil, '请同时填写名称和内容，或清空这一行' end
-    if letters(title)>Q.nameLimit then return nil, '名称最多 5 个字' end
-    if #content>Q.byteLimit then return nil, '内容最多 255 字节' end
+    if title=='' or content=='' then return nil, L.IncompleteRow end
+    if letters(title)>Q.nameLimit then return nil, L.NameLimit end
+    if #content>Q.byteLimit then return nil, L.TextLimit end
     local action, low, high, err = builtin(content)
     if err then return nil, err end
     return { label=title, text=content, action=action, low=low, high=high,
@@ -160,7 +174,7 @@ function Q.Save(rows)
         local slot = spec[1]
         if rows[slot] then
             local item, err = describe(rows[slot])
-            if err then return false, spec[2]..'：'..err end
+            if err then return false, L.SlotError:format(L[spec[2]],err) end
             if item then clean[slot] = { label=item.label, text=item.text, direct=item.direct } end
         end
     end
@@ -169,9 +183,9 @@ function Q.Save(rows)
     return true
 end
 function Q.Hint(entry)
-    local tip = entry.slash and '填入命令 · 手动确认' or '追加到草稿'
-    if entry.action then tip = '回中执行'
-    elseif entry.direct then tip = '回中直接发送' end
+    local tip = entry.slash and L.InsertCommand or L.AppendDraft
+    if entry.action then tip = L.RunOnCenter
+    elseif entry.direct then tip = L.SendOnCenter end
     local text, count = entry.text, 0
     for offset in text:gmatch('()[^\128-\191]') do
         count = count + 1
@@ -187,11 +201,11 @@ local function fits(box, text)
 end
 local function insertDraft(box, item)
     local before = box:GetText()
-    if (issecretvalue and issecretvalue(before)) or type(before)~='string' then return '当前无法读取草稿' end
-    if before~='' and (item.slash or before:match('^%s*/')) then return '请先处理当前草稿，再填入这条内容' end
+    if (issecretvalue and issecretvalue(before)) or type(before)~='string' then return L.DraftUnreadable end
+    if before~='' and (item.slash or before:match('^%s*/')) then return L.DraftBusy end
     local text = before .. item.text
     if not fits(box,text) then
-        return '追加后将超出聊天长度，已保留原草稿'
+        return L.DraftTooLong
     end
     box:SetText(text)
     -- The native editor may have consumed a channel prefix, e.g. /p.
@@ -202,25 +216,25 @@ end
 -- the outgoing message. A missing recipient must not turn into a public SAY.
 local function sendMessage(box, text)
     local kind = box:GetChatType()
-    if type(kind)~='string' or kind=='' then return '无法确认当前聊天频道' end
+    if type(kind)~='string' or kind=='' then return L.UnknownChannel end
     local target
     if kind=='WHISPER' or kind=='BN_WHISPER' then
         target = box:GetTellTarget()
-        if type(target)~='string' or target=='' then return '请先选择密语对象' end
+        if type(target)~='string' or target=='' then return L.ChooseRecipient end
         if kind=='BN_WHISPER' then
             local id = BNet_GetBNetIDAccount and BNet_GetBNetIDAccount(target)
-            if type(id)~='number' or id<=0 then return '无法确认当前战网密语对象' end
-            if not (C_BattleNet and C_BattleNet.SendWhisper) then return '当前无法发送战网密语' end
-            if C_BattleNet.SendWhisper(id,text)==false then return '战网密语发送失败' end
+            if type(id)~='number' or id<=0 then return L.UnknownRecipient end
+            if not (C_BattleNet and C_BattleNet.SendWhisper) then return L.BNUnavailable end
+            if C_BattleNet.SendWhisper(id,text)==false then return L.BNSendFailed end
             return
         end
     elseif kind=='CHANNEL' then
         target = box:GetChannelTarget()
-        if type(target)~='number' or target<=0 then return '请先选择有效的聊天频道' end
+        if type(target)~='number' or target<=0 then return L.ChooseChannel end
     end
     local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
-    if not send then return '当前无法直接发送聊天消息' end
-    if send(text,kind,box.languageID,target)==false then return '聊天消息发送失败' end
+    if not send then return L.SendUnavailable end
+    if send(text,kind,box.languageID,target)==false then return L.SendFailed end
 end
 
 -- Give slash input to the focused native parser once; never dispatch saved
@@ -228,7 +242,7 @@ end
 -- does not run the end-of-edit logic in SendMessage or add a history line.
 local function sendSlash(box,item)
     local command = item.text:match('^(/%S+)')
-    if not command then return '请填写有效的命令' end
+    if not command then return L.InvalidCommand end
     command = command:upper()
     local restricted = (IsSecureCmd and IsSecureCmd(command)) or command=='/RUN' or command=='/SCRIPT'
         or (hash_ChatTypeInfoList and hash_ChatTypeInfoList[command]=='SCRIPT')
@@ -237,10 +251,10 @@ local function sendSlash(box,item)
         if _G['SLASH_SCRIPT'..alias]:upper()==command then restricted=true; break end
         alias = alias+1
     end
-    if restricted or not box.SendText then return '该命令需要手动确认，请取消勾选「直接发送」' end
+    if restricted or not box.SendText then return L.ManualCommand end
     local before = box:GetText()
-    if (issecretvalue and issecretvalue(before)) or type(before)~='string' then return '当前无法读取草稿' end
-    if not fits(box,item.text) then return '命令超出聊天框长度' end
+    if (issecretvalue and issecretvalue(before)) or type(before)~='string' then return L.DraftUnreadable end
+    if not fits(box,item.text) then return L.CommandTooLong end
     local cursor = box.GetCursorPosition and box:GetCursorPosition()
     local kind = box:GetChatType()
     local sticky = box.GetStickyType and box:GetStickyType()
@@ -266,11 +280,11 @@ local function sendSlash(box,item)
     if channel and box:GetChannelTarget()~=channel then box:SetChannelTarget(channel) end
     if cursor and box.SetCursorPosition then box:SetCursorPosition(cursor) end
     if box.UpdateHeader and box:HasFocus() then box:UpdateHeader() end
-    if not ok or not accepted then return '未能提交该命令，请手动确认' end
+    if not ok or not accepted then return L.CommandFailed end
 end
 local function sendDirect(box,item)
     if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then
-        return '当前聊天受限，无法直接发送'
+        return L.SendRestricted
     end
     if item.slash then return sendSlash(box,item) end
     return sendMessage(box,item.text)
@@ -285,6 +299,6 @@ function Q.Use(slot, visible, box)
     if item.action then return addon.ExecuteCommand(item.action,item.low,item.high) end
     local ok, errorText = pcall(item.direct and sendDirect or insertDraft,box,item)
     if ok and not errorText then return true end
-    addon.Notify(ok and errorText or (item.direct and '直接发送失败，请检查聊天目标和游戏提示' or '无法填入常用项'))
+    addon.Notify(ok and errorText or (item.direct and L.DirectFailed or L.InsertFailed))
     return false
 end

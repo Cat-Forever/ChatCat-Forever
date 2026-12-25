@@ -1,5 +1,6 @@
 -- ChatCat's orbiting launcher owns no controller bindings.
 local name, app = ...
+local L = app.L
 local anchor = CreateFrame('Frame')
 local icon, dragging, swallowClick
 local function orbit()
@@ -36,7 +37,7 @@ local function tooltip(self)
     if dragging or not GameTooltip then return end
     GameTooltip:SetOwner(self, 'ANCHOR_LEFT')
     GameTooltip:AddLine(name, 1, .8, .35)
-    GameTooltip:AddLine('点击打开或关闭设置，拖动调整图标位置。', .92, .92, .92)
+    GameTooltip:AddLine(L.Tooltip, .92, .92, .92)
     GameTooltip:Show()
 end
 local function dismiss()

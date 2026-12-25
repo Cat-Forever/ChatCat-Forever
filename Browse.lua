@@ -1,6 +1,7 @@
 -- D-pad: left whispers, right invites, up ignores and down opens a chat report.
 -- Never parse message bodies, open a menu, move the cursor or send a draft.
 local addonName, addon = ...
+local L = addon.L
 local arrowSheet = "Interface\\AddOns\\" .. addonName .. "\\Textures\\browse_hud.tga"
 local B = {}
 addon.Browse = B
@@ -146,14 +147,14 @@ local function fullTarget(raw, line, guid)
     local live = line and name(query(C_ChatInfo and C_ChatInfo.GetChatLineSenderName, line))
     local liveFirst = splitFull(live)
     if first then
-        if liveFirst and raw:lower() ~= live:lower() then return nil, "发言人全名不一致" end
+        if liveFirst and raw:lower() ~= live:lower() then return nil, L.FullNameMismatch end
         return raw
     end
     -- A first name on its own is ambiguous. Require the native chat line
     -- or the exact player GUID to supply the rest; never search by nickname.
-    if not namePart(raw) then return nil, "无法读取发言人全名" end
+    if not namePart(raw) then return nil, L.FullNameUnreadable end
     if liveFirst then
-        if raw:lower() ~= liveFirst:lower() then return nil, "发言人姓名不一致" end
+        if raw:lower() ~= liveFirst:lower() then return nil, L.NameMismatch end
         return live
     end
     if guid and guid:find("^Player%-") and UnitNameFromGUID then
@@ -161,7 +162,7 @@ local function fullTarget(raw, line, guid)
         local fromGUID = ok and splitFull(full)
         if fromGUID and fromGUID:lower() == raw:lower() then return full end
     end
-    return nil, "只读到名字，缺少完整姓名"
+    return nil, L.MissingSurname
 end
 local function sender(frame, count, rank)
     local event, args = metadata(frame, count, rank)
@@ -176,7 +177,7 @@ local function sender(frame, count, rank)
         if BNIsSelf and query(BNIsSelf,uid) ~= false then return end
         local info = query(C_BattleNet and C_BattleNet.GetAccountInfoByID, uid)
         local tag = info and public(info.bnetAccountID) == uid and name(info.battleTag)
-        if tag and tag:find("#",1,true) then return "战网 · " .. tag, nil, tag end
+        if tag and tag:find("#",1,true) then return L.BattleNet .. " · " .. tag, nil, tag end
         return
     end
     if not playerEvents[event] then return end
@@ -250,6 +251,7 @@ end
 -- Center the name and controls independently. The wider row sets the width;
 -- a long name must not push the buttons sideways or widen the bar by its sum.
 local function renderFooter(bar, who, actions, message)
+    bar.locale = addon.locale
     who = who or ""
     if bar.caption:GetText() ~= who then bar.caption:SetText(who) end
     local count, rowWidth = 0, 0
@@ -264,9 +266,10 @@ local function renderFooter(bar, who, actions, message)
                 prompt:SetPromptInputIconKey(1, action[1])
                 prompt.inputKey = action[1]
             end
-            if prompt.caption ~= action[2] then
-                prompt:SetPromptText(action[2])
-                prompt.caption = action[2]
+            local caption = L[action[2]]
+            if prompt.caption ~= caption then
+                prompt:SetPromptText(caption)
+                prompt.caption = caption
             end
             prompt:Show()
             rowWidth = rowWidth + (i > 1 and 15 or 0) + prompt:GetWidth()
@@ -279,7 +282,7 @@ local function renderFooter(bar, who, actions, message)
             local atlas = query(icons and icons.GetNormalActiveInputIconButtonTexture, action[1])
             local icon = type(atlas) == "string" and atlas ~= "" and ("|A:" .. atlas .. ":24:24|a")
                 or ("|cffffd477" .. action[3] .. "|r")
-            parts[i] = icon .. " " .. action[2]
+            parts[i] = icon .. " " .. L[action[2]]
         end
         if message then parts[#parts+1] = message end
         message = table.concat(parts, "    ")
@@ -305,13 +308,19 @@ local function renderFooter(bar, who, actions, message)
 end
 
 local directions = {
-    {GAMEPAD_DPAD_LEFT or "PADDLEFT", "密语", "←"},
-    {GAMEPAD_DPAD_RIGHT or "PADDRIGHT", "邀请", "→"},
-    {GAMEPAD_DPAD_TOP or "PADDUP", "屏蔽", "↑"},
-    {GAMEPAD_DPAD_BOTTOM or "PADDDOWN", "举报", "↓"},
+    {GAMEPAD_DPAD_LEFT or "PADDLEFT", 'Whisper', "←"},
+    {GAMEPAD_DPAD_RIGHT or "PADDRIGHT", 'Invite', "→"},
+    {GAMEPAD_DPAD_TOP or "PADDUP", 'Ignore', "↑"},
+    {GAMEPAD_DPAD_BOTTOM or "PADDDOWN", 'Report', "↓"},
 }
 local function updateControls()
     if view and view.speaker and not view.hintTime then renderFooter(panel, view.speaker, directions) end
+end
+function B.RefreshLanguage()
+    if not view or not view.speaker then return end
+    if view.tag then view.speaker = L.BattleNet .. " · " .. view.tag end
+    view.hintTime = nil
+    updateControls()
 end
 local function feedback(v, text)
     if not v or view ~= v then return end
@@ -354,79 +363,79 @@ local function playerTarget(raw, resolved, initial)
     -- Match character and realm separately. Some APIs omit the local realm
     -- or use a version of the realm name that includes display spaces.
     local who, realm = character(raw)
-    if not who then return nil, "无法确认发言人的角色名" end
+    if not who then return nil, L.UnknownSender end
     for _,other in ipairs({resolved or false, initial or false}) do
         if other then
             local player, server = character(other)
-            if not player or player:lower() ~= who:lower() then return nil, "发言人姓名不一致" end
-            if server and realm and server:lower() ~= realm:lower() then return nil, "发言人服务器不一致" end
+            if not player or player:lower() ~= who:lower() then return nil, L.NameMismatch end
+            if server and realm and server:lower() ~= realm:lower() then return nil, L.RealmMismatch end
             realm = realm or server
         end
     end
     local target = realm and (who .. "-" .. realm) or who
-    if isMyCharacter(target) then return nil, "这是你自己" end
+    if isMyCharacter(target) then return nil, L.Self end
     return target
 end
 local function resolve(v)
-    if not v or v ~= view or v.expired then return nil, "发言人已移出聊天记录" end
-    if not v.key then return nil, "未选中发言人" end
-    if v.key ~= v.markedKey or not marker:IsShown() then return nil, "箭头还没就位，请稍后再按" end
-    if not v.edit:HasFocus() or chatFor(v.edit) ~= v.frame then return nil, "聊天窗口已切换" end
-    if addon.preview or addon.db.diagnosticVisualOnly or not addon.db.autoOpen then return nil, "当前为只读模式" end
-    if InCombatLockdown and InCombatLockdown() then return nil, "战斗中无法操作" end
-    if B.MenuOpen() then return nil, "请先关闭其他菜单" end
+    if not v or v ~= view or v.expired then return nil, L.SenderGone end
+    if not v.key then return nil, L.NoSender end
+    if v.key ~= v.markedKey or not marker:IsShown() then return nil, L.MarkerPending end
+    if not v.edit:HasFocus() or chatFor(v.edit) ~= v.frame then return nil, L.ChatChanged end
+    if addon.preview or addon.db.diagnosticVisualOnly or not addon.db.autoOpen then return nil, L.ReadOnly end
+    if InCombatLockdown and InCombatLockdown() then return nil, L.Combat end
+    if B.MenuOpen() then return nil, L.CloseMenus end
     local chat = C_ChatInfo
     if v.restricted or (chat and chat.InChatMessagingLockdown and query(chat.InChatMessagingLockdown) ~= false) then
-        return nil, "游戏暂时限制聊天操作"
+        return nil, L.ChatRestricted
     end
-    if not v.target and not v.tag then return nil, "没有可操作的玩家" end
+    if not v.target and not v.tag then return nil, L.NoTarget end
     local frame = v.frame
     local count = frame:GetNumMessages()
     local rank = relocate(v, count)
-    if not rank or keyAt(frame,count,rank) ~= v.key then return nil, "发言人已移出聊天记录" end
+    if not rank or keyAt(frame,count,rank) ~= v.key then return nil, L.SenderGone end
     local event, args = metadata(frame,count,rank)
     local bn = event == "CHAT_MSG_BN_WHISPER"
-    if event == "CHAT_MSG_WHISPER_INFORM" or event == "CHAT_MSG_BN_WHISPER_INFORM" then return nil, "这是你发出的密语" end
-    if not bn and not playerEvents[event] then return nil, "没有可操作的玩家" end
-    if type(args) ~= "table" or public(args[6]) == "GM" then return nil, "无法读取发言人信息" end
+    if event == "CHAT_MSG_WHISPER_INFORM" or event == "CHAT_MSG_BN_WHISPER_INFORM" then return nil, L.Outgoing end
+    if not bn and not playerEvents[event] then return nil, L.NoTarget end
+    if type(args) ~= "table" or public(args[6]) == "GM" then return nil, L.SenderUnreadable end
     local line = public(args[11])
-    if line ~= v.line or event ~= v.event then return nil, "发言人信息已变化，请重新选择" end
+    if line ~= v.line or event ~= v.event then return nil, L.SenderInfoChanged end
     local hasLine = type(line) == "number" and line > 0
     if hasLine and chat and chat.IsChatLineCensored and query(chat.IsChatLineCensored,line) ~= false then
-        return nil, "发言人信息受限"
+        return nil, L.SenderRestricted
     end
     if bn then
         local uid = public(args[13])
-        if type(uid) ~= "number" or uid <= 0 or uid ~= v.uid then return nil, "无法确认战网账号" end
-        if BNIsSelf and query(BNIsSelf,uid) ~= false then return nil, "无法操作自己的战网账号" end
+        if type(uid) ~= "number" or uid <= 0 or uid ~= v.uid then return nil, L.UnknownAccount end
+        if BNIsSelf and query(BNIsSelf,uid) ~= false then return nil, L.OwnAccount end
         local account = query(C_BattleNet and C_BattleNet.GetAccountInfoByID, uid)
-        if not account or public(account.bnetAccountID) ~= uid then return nil, "战网账号暂不可用" end
+        if not account or public(account.bnetAccountID) ~= uid then return nil, L.AccountUnavailable end
         local tag = name(account.battleTag)
-        if not tag or not tag:find("#",1,true) then return nil, "战网昵称尚未加载" end
-        if v.tag and v.tag ~= tag then return nil, "战网身份已变化，请重新选择" end
+        if not tag or not tag:find("#",1,true) then return nil, L.TagPending end
+        if v.tag and v.tag ~= tag then return nil, L.AccountChanged end
         return {uid=uid, name=tag}
     end
     local discord = public(args[18])
     if (type(discord)=="table" and (public(discord.userID) or 0) ~= 0)
         or (event == "CHAT_MSG_COMMUNITIES_CHANNEL" and (public(args[13]) or 0) ~= 0) then
-        return nil, "无法确认对应的游戏角色"
+        return nil, L.UnknownCharacter
     end
     local raw, guid = name(args[2]), name(args[12])
-    if guid ~= v.guid or raw ~= v.raw then return nil, "发言人已变化，请重新选择" end
+    if guid ~= v.guid or raw ~= v.raw then return nil, L.SenderChanged end
     local validLine = hasLine and (not chat or not chat.IsValidChatLine or query(chat.IsValidChatLine,line) == true)
     local live = validLine and name(query(chat and chat.GetChatLineSenderGUID,line)) or nil
-    if live and guid and guid ~= live then return nil, "角色身份不一致" end
+    if live and guid and guid ~= live then return nil, L.CharacterMismatch end
     guid = guid or live
-    if guid and not guid:find("^Player%-") then return nil, "发言人不是玩家角色" end
-    if guid and guid == query(UnitGUID,"player") then return nil, "这是你自己" end
+    if guid and not guid:find("^Player%-") then return nil, L.NotPlayer end
+    if guid and guid == query(UnitGUID,"player") then return nil, L.Self end
     -- A preserved native sender GUID can still identify an older player even
     -- when the transient chat-line lookup has expired. Never use just a label.
-    if not validLine and not guid then return nil, "发言人记录已过期" end
+    if not validLine and not guid then return nil, L.SenderExpired end
     if regional(raw) then
         local target, why = fullTarget(raw, validLine and line or nil, guid)
         if not target then return nil, why end
-        if not v.target or v.target:lower() ~= target:lower() then return nil, "发言人全名有变化，请重新选择" end
-        if isMyCharacter(target) then return nil, "这是你自己" end
+        if not v.target or v.target:lower() ~= target:lower() then return nil, L.FullNameChanged end
+        if isMyCharacter(target) then return nil, L.Self end
         return {guid=guid, name=target}
     end
     local resolved
@@ -460,7 +469,7 @@ local function gameFor(target, friendIndex)
         if public(game.clientProgram) == (BNET_CLIENT_WOW or "WoW") and public(game.isOnline) == true
             and public(game.isInCurrentRegion) == true and public(game.hasRealmInfo) == true
             and WOW_PROJECT_ID and public(game.wowProjectID) == WOW_PROJECT_ID then
-            if found then return nil, "战网好友有多个在线角色，无法确定邀请对象" end
+            if found then return nil, L.MultipleCharacters end
             found, guid = public(game.gameAccountID), name(game.playerGuid)
             if type(found) ~= "number" or found <= 0 or not guid or not guid:find("^Player%-") then return end
         end
@@ -475,15 +484,13 @@ local function actionTarget(v)
     v.direction = nil
     local target, why = resolve(v)
     if not target then feedback(v, why); return end
-    if addon.db.diagnosticNoCommands then feedback(v, "当前已禁用玩家操作"); return end
+    if addon.db.diagnosticNoCommands then feedback(v, L.ActionsDisabled); return end
     return target
 end
 local function actionError(text)
-    if UIErrorsFrame then UIErrorsFrame:AddMessage("聊天轮盘：" .. text, 1, .72, .35) end
+    if UIErrorsFrame then UIErrorsFrame:AddMessage(L.WheelPrefix .. text, 1, .72, .35) end
 end
-local function leaveChat(v)
-    local edit = v.edit
-    if view ~= v or not edit:HasFocus() or chatFor(edit) ~= v.frame then return false end
+function addon.LeaveChat(edit)
     -- Unbind before opening a native prompt. ClearFocus uses the game's own
     -- focus-loss path; DeactivateChat can erase drafts, so only use that
     -- fallback for an empty box. Never send text or touch another chat box.
@@ -493,10 +500,14 @@ local function leaveChat(v)
         pcall(ChatFrameUtil.DeactivateChat, edit)
     end
     if query(edit.HasFocus, edit) ~= false then
-        actionError("未能退出聊天，操作已取消")
+        actionError(L.LeaveFailed)
         return false
     end
     return true
+end
+local function leaveChat(v)
+    if view ~= v or not v.edit:HasFocus() or chatFor(v.edit) ~= v.frame then return false end
+    return addon.LeaveChat(v.edit)
 end
 
 function B.Block()
@@ -507,23 +518,23 @@ function B.Block()
         -- Battle.net blocking affects the entire account, so defer to the
         -- native confirmation dialog. Never call SetBlocked ourselves.
         if type(StaticPopup_Show) ~= "function" or type(BLOCK_FRIEND_CONFIRMATION) ~= "string" then
-            feedback(v, "当前无法打开战网屏蔽确认框"); return
+            feedback(v, L.IgnoreDialogUnavailable); return
         end
         local text = BLOCK_FRIEND_CONFIRMATION:format(target.name)
         if not leaveChat(v) then return end
         if not query(StaticPopup_Show, "CONFIRM_BLOCK_FRIEND", text, nil, target.uid) then
-            actionError("未能打开战网屏蔽确认框")
+            actionError(L.IgnoreDialogFailed)
         end
         return
     end
     local friends = C_FriendList
-    if not friends or type(friends.AddIgnore) ~= "function" then feedback(v, "当前无法屏蔽玩家"); return end
+    if not friends or type(friends.AddIgnore) ~= "function" then feedback(v, L.IgnoreUnavailable); return end
     local ignored = (target.guid and query(friends.IsIgnoredByGuid, target.guid))
         or query(friends.IsOnIgnoredList, target.name)
     if not leaveChat(v) then return end
     -- Add only, never toggle: repeated input must not remove a prior block.
-    if ignored then actionError("该玩家已在屏蔽列表中"); return end
-    if query(friends.AddIgnore, target.name) ~= true then actionError("未能添加屏蔽，请检查游戏提示") end
+    if ignored then actionError(L.AlreadyIgnored); return end
+    if query(friends.AddIgnore, target.name) ~= true then actionError(L.AddIgnoreFailed) end
 end
 
 function B.Report()
@@ -534,23 +545,23 @@ function B.Report()
     -- standalone GUID, the current target or another line from the same player.
     local line = v.line
     if type(line) ~= "number" or line <= 0 or query(C_ChatInfo and C_ChatInfo.IsValidChatLine, line) ~= true then
-        feedback(v, "该发言已过期，无法举报"); return
+        feedback(v, L.ReportExpired); return
     end
     local kind = Enum and Enum.ReportType and Enum.ReportType.Chat
     if not kind or not ReportFrame or type(ReportFrame.InitiateReport) ~= "function" or not ReportInfo
-        or not PlayerLocation or not C_ReportSystem then feedback(v, "当前无法打开举报窗口"); return end
-    if query(ReportFrame.IsShown, ReportFrame) then feedback(v, "请先处理当前举报"); return end
+        or not PlayerLocation or not C_ReportSystem then feedback(v, L.ReportUnavailable); return end
+    if query(ReportFrame.IsShown, ReportFrame) then feedback(v, L.PendingReport); return end
     local loc = query(PlayerLocation.CreateFromChatLineID, PlayerLocation, line)
     if not loc or query(loc.IsValid,loc) ~= true or query(loc.IsChatLineID,loc) ~= true
         or query(C_ReportSystem.CanReportPlayer,loc) ~= true then
-        feedback(v, "游戏不允许举报该发言"); return
+        feedback(v, L.ReportBlocked); return
     end
     local info = query(ReportInfo.CreateReportInfoFromType, ReportInfo, kind)
-    if not info then feedback(v, "无法创建聊天举报"); return end
+    if not info then feedback(v, L.CreateReportFailed); return end
     if not leaveChat(v) then return end
     -- Only launch the native form. The player chooses reasons and submits.
     local ok, result = pcall(ReportFrame.InitiateReport, ReportFrame, info, target.name, loc, target.uid ~= nil)
-    if not ok or result == false then actionError("未能打开举报窗口") end
+    if not ok or result == false then actionError(L.OpenReportFailed) end
 end
 
 function B.Invite()
@@ -558,22 +569,22 @@ function B.Invite()
     local target = actionTarget(v)
     if not target then return end
     local party = C_PartyInfo
-    if not party then feedback(v, "当前客户端不支持邀请"); return end
-    if query(party.IsPartyFull) then feedback(v, "队伍已满"); return end
-    if party.CanInvite and query(party.CanInvite) ~= true then feedback(v, "当前没有邀请权限"); return end
+    if not party then feedback(v, L.InviteUnsupported); return end
+    if query(party.IsPartyFull) then feedback(v, L.PartyFull); return end
+    if party.CanInvite and query(party.CanInvite) ~= true then feedback(v, L.NoInvitePermission); return end
     local fn, value, guid = party.InviteUnit, target.name, target.guid
     if target.uid then
         local gameID, reason, playerGUID = gameFor(target)
-        if not gameID then feedback(v, reason or "没有可确认的在线魔兽角色"); return end
+        if not gameID then feedback(v, reason or L.NoOnlineCharacter); return end
         fn, value, guid = C_BattleNet.InviteFriend, gameID, playerGUID
     end
-    if guid and query(party.IsGUIDInGroup, guid) then feedback(v, "该玩家已在队伍中"); return end
-    if type(fn) ~= "function" then feedback(v, "当前客户端不支持邀请"); return end
+    if guid and query(party.IsGUIDInGroup, guid) then feedback(v, L.AlreadyGrouped); return end
+    if type(fn) ~= "function" then feedback(v, L.InviteUnsupported); return end
     if not leaveChat(v) then return end
     local ok, result = pcall(fn, value)
     -- InviteUnit has no acknowledgement. Do not claim server-side success
     -- or handle the game's own confirmation prompts on the user's behalf.
-    if not ok or result == false then actionError("邀请未能发起") end
+    if not ok or result == false then actionError(L.InviteNotSent) end
 end
 
 function B.Whisper()
@@ -584,7 +595,7 @@ function B.Whisper()
     if not target then feedback(v, why); return end
     local ok, applied, reason = pcall(addon.Whispers.Apply, target.name, v.edit, target.uid)
     if ok and applied then return true end
-    feedback(v, (ok and reason) or "无法切换密语对象")
+    feedback(v, (ok and reason) or L.SwitchWhisperFailed)
 end
 
 -- Only borrow the static SmartNavigation cursor art. The live cursor frame
@@ -1153,14 +1164,14 @@ do
                 or inputStyle() ~= bound then refresh(); return end
             local target = browser.GroupInviteButton
             if not target or not target:IsEnabled() then
-                actionError("当前无法邀请玩家"); return
+                actionError(L.InviteUnavailable); return
             end
             local party = C_PartyInfo
             if party and (query(party.IsPartyFull) or (party.CanInvite and not query(party.CanInvite))) then
-                actionError("队伍已满或没有邀请权限"); return
+                actionError(L.CannotInvite); return
             end
             local ok, done = pcall(party and party.InviteUnit, live.who)
-            if not ok or done == false then actionError("邀请失败") end
+            if not ok or done == false then actionError(L.InvitationFailed) end
             sync()
         end
         local function bind(style)
@@ -1199,13 +1210,13 @@ do
                 local ok, installed = pcall(bind, style)
                 if not ok or not installed then failed = true; release() end
             end
-            if rendered == current then return end
+            if rendered == current and plate.locale == addon.locale then return end
             rendered = current
             if bound then
-                local actions = faceActions(style, current.solo and "邀请玩家" or "密语队长", "重新搜索")
+                local actions = faceActions(style, current.solo and 'InvitePlayer' or 'WhisperLeader', 'SearchAgain')
                 renderFooter(plate, current.who, actions)
             else
-                renderFooter(plate, current.who, nil, current.solo and "个人" or "队长")
+                renderFooter(plate, current.who, nil, current.solo and L.Solo or L.Leader)
             end
             if not plate:IsShown() then plate:Show() end
         end
@@ -1357,11 +1368,11 @@ do
             held = true
             local live = liveFriend()
             if not live or query(inviteTarget, live) ~= current.invite then
-                refresh(); actionError("好友或队伍状态已变化，请重新确认"); return
+                refresh(); actionError(L.FriendChanged); return
             end
             local fn = live.uid and C_BattleNet.InviteFriend or C_PartyInfo.InviteUnit
             local ok, result = pcall(fn, current.invite)
-            if not ok or result == false then actionError("邀请未能发起") end
+            if not ok or result == false then actionError(L.InviteNotSent) end
         end
 
         -- SocialUIFrame has no Send Message button. OPENCHAT opens the box
@@ -1377,7 +1388,7 @@ do
             hide()
             if not row or not row.online or query(ChatFrameUtil.GetActiveWindow) ~= box then return end
             local ok, done, why = pcall(addon.Whispers.Apply, row.who, box, row.uid)
-            if not ok or not done then actionError(why or "未能切换好友密语") end
+            if not ok or not done then actionError(why or L.FriendWhisperFailed) end
         end
         local function bind(style)
             if not owner then owner = makePad(id, onInvite) end
@@ -1400,15 +1411,15 @@ do
                 if not ok or not installed then failed = true; release() end
             end
             -- The idle tick only checks focus and layout, not the roster or icons.
-            if rendered == (bound or false) then return end
+            if rendered == (bound or false) and plate.locale == addon.locale then return end
             rendered = bound or false
-            local who = current and current.who or "好友"
+            local who = current and current.who or L.Friend
             if bound and ready then
-                local actions = faceActions(style, "密语好友", current.invite and "组队邀请")
-                local note = not current.invite and "|cffaaaaaa暂不可邀请|r" or nil
+                local actions = faceActions(style, 'WhisperFriend', current.invite and 'GroupInvite')
+                local note = not current.invite and "|cffaaaaaa" .. L.InviteDisabled .. "|r" or nil
                 renderFooter(plate, who, actions, note)
             else
-                local text = not current and "请选择一位在线好友" or not current.online and "好友离线" or "快捷键暂不可用"
+                local text = not current and L.ChooseFriend or not current.online and L.FriendOffline or L.ShortcutsUnavailable
                 renderFooter(plate, who, nil, text)
             end
             if not plate:IsShown() then plate:Show() end
