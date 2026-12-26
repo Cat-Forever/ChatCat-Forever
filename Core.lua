@@ -2,7 +2,7 @@
 -- so upgrading doesn't need to touch the user's WTF folder.
 local packageName, addon = ...
 local L = addon.L
-addon.VERSION = '1.0.0-zhCN.53'
+addon.VERSION = '1.0.0-zhCN.54'
 addon.art = 'Interface\\AddOns\\' .. packageName .. '\\Textures\\'
 local host = CreateFrame('Frame')
 local function preferences()
@@ -30,12 +30,15 @@ local function preferences()
     s.customPositionUiparentV071, s.opacityMigratedV055 = true, true
     s.autoOpen, s.nativeLayout = s.autoOpen ~= false, s.nativeLayout ~= false
     s.minimapHidden, s.exclusiveR3 = s.minimapHidden == true, nil
-    -- The top diagonals now belong to Reload and Roll. Move the old rows
-    -- straight down on the same side, preserving the explicit direct flag.
+    -- Move .51–.53 favorites straight up with their direct-send flags.
+    -- Older saves already use the top diagonals; never overwrite them.
     local favorites = s.favorites
     if type(favorites) == 'table' then
-        if not favorites[6] then favorites[6], favorites[8] = favorites[8], nil end
-        if not favorites[4] then favorites[4], favorites[2] = favorites[2], nil end
+        for old, new in pairs({[6]=8, [5]=1, [4]=2}) do
+            if favorites[old] and not favorites[new] then
+                favorites[new], favorites[old] = favorites[old], nil
+            end
+        end
     end
     return s
 end

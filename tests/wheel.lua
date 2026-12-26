@@ -169,7 +169,8 @@ ACTIVE_CHAT_EDIT_BOX=edit
 local channels={7,'综合 - 暴风城',false, 5,'交易 - 城市',false, 9,'大脚世界频道',false, 3,'寻求组队',false}
 function GetChannelList() return unpack(channels) end
 GamepadChatWheelDB={whispers={TestGUID={pins={'旧固定好友','伙伴#2468'},recent={}}},exclusiveR3=false,customPositionUiparentV071=true,scale=1.2,placement='CUSTOM',x=-100,y=110,opacity=.62}
-GamepadChatWheelDB.favorites={[8]={label='集合',text='门口',direct=true},[2]={label='骰子',text='/roll'},[7]={label='招手',text='/wave'}}
+GamepadChatWheelDB.favorites={[6]={label='集合',text='门口',direct=true},[5]={label='你好',text='嗨',direct=false},
+    [4]={label='骰子',text='/roll'},[7]={label='招手',text='/wave'},[3]={label='谢谢',text='/thanks'}}
 for line in io.lines(addonName..'.toc') do
     local file=line:match('^(%w+%.lua)')
     if file then assert(loadfile(file))(addonName,addon) end
@@ -180,8 +181,9 @@ end
 assert(addon.db.exclusiveR3==nil and addon.SetExclusiveR3==nil)
 do
     local items,count=addon.Favorites.List()
-    assert(count==3 and items[6].direct and items[6].text=='门口' and items[4].action=='ROLL' and items[7].text=='/wave')
-    assert(not addon.db.favorites[8] and not addon.db.favorites[2])
+    assert(count==5 and items[8].direct and items[8].text=='门口' and items[2].action=='ROLL')
+    assert(items[1].text=='嗨' and not items[1].direct and items[7].text=='/wave' and items[3].text=='/thanks')
+    for slot=4,6 do assert(not addon.db.favorites[slot]) end
     assert(addon.Favorites.Save({}))
 end
 addon.ShowVoiceWheelGUI(); addon.settingsWindow:Hide()
@@ -582,9 +584,9 @@ w.scripts.OnEvent(w,'GROUP_ROSTER_UPDATE')
 assert(not dims[2].shown and dims[3].shown and not dims[4].shown)
 -- Both shoulders wrap between the two pages. Don't reinterpret a held
 -- direction on the new page, even if it would now point at Reload.
-stick(135);page();stick(135);stick(0,0);assert(not calls.reload)
+stick(-135);page();stick(-135);stick(0,0);assert(not calls.reload)
 checkLights(nil);checkPageDots(2)
-local fixedIcons={[1]='commands_follow',[2]='commands_roll',[8]='commands_reload'}
+local fixedIcons={[4]='commands_roll',[5]='commands_follow',[6]='commands_reload'}
 checkArtwork(fixedIcons)
 assert(not label('上一页') and not label('重载界面'))
 for i,t in ipairs(lights) do assert(not t.shown and not dims[i].shown) end
@@ -604,14 +606,14 @@ end
 local function openFavorites()
     checkHome();page();checkPageDots(2);assert(label('常用页'))
 end
-choose(-90);checkPageDots(2)
-stick(135);shoulders.owner.scripts.OnClick(shoulders.owner,'LeftButton',true)
+choose(90);checkPageDots(2)
+stick(-135);shoulders.owner.scripts.OnClick(shoulders.owner,'LeftButton',true)
 stick(0,0);checkPageDots(2);assert(not calls.reload)
 shoulders.owner.scripts.OnClick(shoulders.owner,'LeftButton',false);checkHome()
-page('PADLSHOULDER');checkPageDots(2);stick(90);checkLights(1);page('PADLSHOULDER')
+page('PADLSHOULDER');checkPageDots(2);stick(-90);checkLights(5);page('PADLSHOULDER')
 stick(0,0);checkHome();assert(not calls.follow)
-page('PADLSHOULDER');choose(90);checkHome()
-openFavorites();choose(135);checkHome()
+page('PADLSHOULDER');choose(-90);checkHome()
+openFavorites();choose(-135);checkHome()
 assert(calls.follow==1 and calls.reload==1 and edit.text=='组队来人')
 checkDial(); choose(90); assert(edit.kind=='SAY')
 local hub,footerArt
@@ -661,7 +663,7 @@ stick(0,0); assert(edit.text=='' and edit.cursor==0 and not clearGlow.shown)
 pressR3(); assert(not hub.shown and footerArt.shown); choose(30); assert(edit.kind=='PARTY')
 page();assert(footer.text=='R3 短按设置 · 长按浏览')
 edit.text='未发送的草稿'
-stick(135);pressR3();poll()
+stick(-135);pressR3();poll()
 assert(not w.shown and not binding and not next(shoulders.bindings) and not edit.focused and not hub.shown)
 assert(addon.settingsWindow.shown and ChatCatFavoritesPane.shown and edit.text=='未发送的草稿' and calls.reload==1)
 addon.settingsWindow:Hide();edit.focused=true;poll();checkHome()
@@ -677,7 +679,7 @@ edit.focused=false; frames[1].scripts.OnUpdate(frames[1],0.001)
 assert(not binding and not w:IsShown()) -- release before next 100ms focus check
 local changes=edit.updated
 addon.ShowWheel(nil,true);whisperPage();choose(70);assert(edit.updated==changes);back()
-addon.PreviewFavorites();choose(135);assert(calls.reload==1 and not binding and not next(shoulders.bindings))
+addon.PreviewFavorites();choose(-135);assert(calls.reload==1 and not binding and not next(shoulders.bindings))
 addon.HideWheel(); r3=true; edit.focused=true; poll()
 assert(w:IsShown() and not binding and not hub.shown) -- already held before focus
 r3=false; poll(); assert(binding==guard and not hub.shown)
@@ -898,8 +900,8 @@ do
     assert(not B.Active() and w.shown and w.alpha==1 and not hub.shown and binding==guard)
     assert(not mark.shown and not bar.shown and not next(padBinds) and a.allowed);draft()
     -- Do not execute an armed command when pressing R3 or releasing the stick.
-    page();checkPageDots(2);stick(135);hold();stick(0,0);tick();draft()
-    stick(-90);exitBrowse();stick(135);stick(0,0);draft();checkPageDots(2)
+    page();checkPageDots(2);stick(-135);hold();stick(0,0);tick();draft()
+    stick(-90);exitBrowse();stick(-135);stick(0,0);draft();checkPageDots(2)
     page();checkPageDots(1);pressR3();assert(hub.shown)
     stick(-90);hold();stick(0,0);exitBrowse();draft()
     -- Short click is handled on release; movement while held cannot clear.
@@ -1516,39 +1518,39 @@ do
     local function save()click('保存常用项')end
     local function checkRoll(n,a,b) assert(#rolls==n and rolls[n][1]==a and rolls[n][2]==b)end
     assert(count()==0)
-    addon.ShowVoiceWheelGUI();click('常用项  0/5');row(6,'集合','我在门口');row(4,'骰子','/roll 1 20');row(7,'表情','/wave')
-    row(3,'三','正右');row(5,'五','正下');save()
-    assert(count()==5 and GamepadChatWheelDB.favorites[6].text=='我在门口')
-    row(7,'','只填内容');row(4,'改名','/roll');save();assert(Q.List()[4].label=='骰子')
+    addon.ShowVoiceWheelGUI();click('常用项  0/5');row(8,'集合','我在门口');row(2,'骰子','/roll 1 20');row(7,'表情','/wave')
+    row(3,'三','正右');row(1,'一','正上');save()
+    assert(count()==5 and GamepadChatWheelDB.favorites[8].text=='我在门口')
+    row(7,'','只填内容');row(2,'改名','/roll');save();assert(Q.List()[2].label=='骰子')
     row(7,'不通过','/roll 100 1');save();assert(Q.List()[7].text=='/wave')
     row(7,'禁止','包含|cffff0000颜色');save();assert(Q.List()[7].text=='/wave')
-    assert(not Q.Save({[6]={label='一个超长名称',text='不应保存'}}))
-    assert(not Q.Save({[4]={label='长度',text=string.rep('你',86)}}))
+    assert(not Q.Save({[8]={label='一个超长名称',text='不应保存'}}))
+    assert(not Q.Save({[2]={label='长度',text=string.rep('你',86)}}))
     click('取消并返回');click('常用项  5/5')
-    assert(_G[addonName..'Favorite4Text']:GetText()=='/roll 1 20')
+    assert(_G[addonName..'Favorite2Text']:GetText()=='/roll 1 20')
     click('保存并预览常用页');assert(addon.preview and label('常用页') and not label('常用命令'))
-    checkArtwork({'commands_follow','commands_roll','commands_favorite','commands_favorite','commands_favorite','commands_favorite','commands_favorite','commands_reload'})
-    local draft=edit.text;choose(45);choose(-45);choose(-135);assert(#rolls==0 and edit.text==draft);checkPageDots(2)
+    checkArtwork({'commands_favorite','commands_favorite','commands_favorite','commands_roll','commands_follow','commands_reload','commands_favorite','commands_favorite'})
+    local draft=edit.text;choose(-45);choose(45);choose(135);assert(#rolls==0 and edit.text==draft);checkPageDots(2)
     addon.settingsWindow:Hide();edit.focused=true;r3=false;edit.text='';poll();openFavorites()
-    choose(-90);assert(edit.text=='正下');checkHome();openFavorites();choose(0);assert(edit.text=='正下正右');checkHome()
+    choose(90);assert(edit.text=='正上');checkHome();openFavorites();choose(0);assert(edit.text=='正上正右');checkHome()
     edit.text='草稿：';openFavorites()
-    assert(label('常用页'));stick(45);checkLights(2);assert(label('1 – 100'));stick(45);assert(#rolls==0)
+    assert(label('常用页'));stick(-45);checkLights(4);assert(label('1 – 100'));stick(-45);assert(#rolls==0)
     local kind, recipient, writes = edit.kind, edit.tell, edit.updated
     stick(0,0);stick(0,0);checkRoll(1,1,100);assert(edit.text=='草稿：');checkHome()
     assert(not label('1 – 100') and edit.kind==kind and edit.tell==recipient and edit.updated==writes)
-    openFavorites();choose(-45);checkRoll(2,1,20);assert(edit.text=='草稿：');checkHome()
-    openFavorites();choose(-135);assert(edit.text=='草稿：我在门口' and edit.cursor==#edit.text);checkHome()
+    openFavorites();choose(45);checkRoll(2,1,20);assert(edit.text=='草稿：');checkHome()
+    openFavorites();choose(135);assert(edit.text=='草稿：我在门口' and edit.cursor==#edit.text);checkHome()
     openFavorites();choose(180);assert(edit.text=='草稿：我在门口' and calls.error:find('草稿'));checkPageDots(2)
     edit.text='';choose(180);assert(edit.text=='/wave' and sent==0);checkHome()
-    openFavorites();choose(-135);assert(edit.text=='/wave');checkPageDots(2)
-    edit.text=string.rep('a',250);choose(-135);assert(#edit.text==250);checkPageDots(2)
-    stick(-135);assert(Q.Save({[6]={label='换掉',text='/roll 20'}}));stick(0,0);assert(#rolls==2)
-    choose(-135);checkRoll(3,1,20);checkHome();openFavorites();choose(-45);checkLights(nil);assert(#rolls==3);checkPageDots(2)
-    addon.db.diagnosticVisualOnly=true;choose(45);choose(-135);addon.db.diagnosticVisualOnly=false;assert(#rolls==3)
-    RandomRoll=nil;choose(45);assert(calls.error:find('掷骰子'));checkPageDots(2)
-    RandomRoll=function()rolls[#rolls+1]={1,100};error('refused')end;choose(45);assert(#rolls==4)
+    openFavorites();choose(135);assert(edit.text=='/wave');checkPageDots(2)
+    edit.text=string.rep('a',250);choose(135);assert(#edit.text==250);checkPageDots(2)
+    stick(135);assert(Q.Save({[8]={label='换掉',text='/roll 20'}}));stick(0,0);assert(#rolls==2)
+    choose(135);checkRoll(3,1,20);checkHome();openFavorites();choose(45);checkLights(nil);assert(#rolls==3);checkPageDots(2)
+    addon.db.diagnosticVisualOnly=true;choose(-45);choose(135);addon.db.diagnosticVisualOnly=false;assert(#rolls==3)
+    RandomRoll=nil;choose(-45);assert(calls.error:find('掷骰子'));checkPageDots(2)
+    RandomRoll=function()rolls[#rolls+1]={1,100};error('refused')end;choose(-45);assert(#rolls==4)
     combat=true;assert(not addon.ExecuteCommand('ROLL'));combat=false;assert(#rolls==4);checkPageDots(2)
-    addon.ShowVoiceWheelGUI();click('常用项  1/5');clearRow(6);save();assert(count()==0)
+    addon.ShowVoiceWheelGUI();click('常用项  1/5');clearRow(8);save();assert(count()==0)
     checkArtwork(fixedIcons)
     assert(sent==0);addon.settingsWindow:Hide();addon.HideWheel();RandomRoll,SendChatMessage=oldRoll,oldSend
     print('PASS: .37 favorites page, physical directions, roll ranges, no repeat/auto-send, safe draft handling, settings persistence and validation, live refresh, cancellation, preview, combat')
@@ -1561,12 +1563,12 @@ do
     edit.focused=true;edit.kind='WHISPER';edit.tell='青枫 归舟';edit.text=draft
     r3=false;poll();openFavorites()
     UnitExists=function()return false end
-    choose(90);checkPageDots(2);assert(calls.follow==hits and calls.error:find('跟随'))
+    choose(-90);checkPageDots(2);assert(calls.follow==hits and calls.error:find('跟随'))
     UnitExists=exists;FollowUnit=function()return false end
-    choose(90);checkPageDots(2);assert(calls.follow==hits)
-    FollowUnit=follow;choose(90);checkHome();stick(0,0);assert(calls.follow==hits+1)
-    assert(addon.Favorites.Save({[4]={label='跟上',text='/follow'},[7]={label='集合',text='到啦'}}))
-    openFavorites();choose(-45);checkHome();assert(calls.follow==hits+2)
+    choose(-90);checkPageDots(2);assert(calls.follow==hits)
+    FollowUnit=follow;choose(-90);checkHome();stick(0,0);assert(calls.follow==hits+1)
+    assert(addon.Favorites.Save({[2]={label='跟上',text='/follow'},[7]={label='集合',text='到啦'}}))
+    openFavorites();choose(45);checkHome();assert(calls.follow==hits+2)
     openFavorites();edit.SetText=function()error('not editable')end
     choose(180);checkPageDots(2);assert(edit.text==draft and calls.error:find('无法填入'))
     edit.SetText=setter;choose(180);checkHome();assert(edit.text==draft..'到啦')
@@ -1602,49 +1604,49 @@ do
     local function set(slot,enabled)assert(check(slot).enabled);check(slot):SetChecked(enabled)end
     local function saved(slot)return Q.List()[slot]end
     local function configured(value,send)
-        return {[6]={label='通知',text=value,direct=send}}
+        return {[8]={label='通知',text=value,direct=send}}
     end
-    addon.db.favorites={ [6]={label='集合',text='来门口'},[4]={label='骰子',text='/roll'},[7]={label='招手',text='/wave'} }
-    assert(not saved(6).direct and not saved(7).direct and saved(4).action=='ROLL')
+    addon.db.favorites={ [8]={label='集合',text='来门口'},[2]={label='骰子',text='/roll'},[7]={label='招手',text='/wave'} }
+    assert(not saved(8).direct and not saved(7).direct and saved(2).action=='ROLL')
     addon.ShowVoiceWheelGUI();click('常用项  3/5')
-    assert(not check(6):GetChecked() and not check(7):GetChecked())
-    assert(check(4):GetChecked() and not check(4).enabled)
-    input(4,'改为普通文字');assert(not check(4):GetChecked() and check(4).enabled)
+    assert(not check(8):GetChecked() and not check(7):GetChecked())
+    assert(check(2):GetChecked() and not check(2).enabled)
+    input(2,'改为普通文字');assert(not check(2):GetChecked() and check(2).enabled)
     for _,action in ipairs({'/random 20','/roll 1 10','/follow','/reload','/reloadui'}) do
-        input(4,action);assert(check(4):GetChecked() and not check(4).enabled)
+        input(2,action);assert(check(2):GetChecked() and not check(2).enabled)
     end
-    input(4,'/roll');set(6,true);click('取消并返回');click('常用项  3/5');assert(not check(6):GetChecked())
-    set(6,true);click('保存常用项');assert(saved(6).direct and not saved(7).direct and not saved(4).direct)
-    click('返回常规设置');click('常用项  3/5');assert(check(6):GetChecked() and not check(7):GetChecked())
-    clearRow(6);assert(not check(6):GetChecked());click('取消并返回');click('常用项  3/5')
-    assert(check(6):GetChecked());set(7,true);click('保存并预览常用页')
-    choose(-135);choose(-45);choose(180);assert(#messages==0 and #commands==0 and rolls==0)
+    input(2,'/roll');set(8,true);click('取消并返回');click('常用项  3/5');assert(not check(8):GetChecked())
+    set(8,true);click('保存常用项');assert(saved(8).direct and not saved(7).direct and not saved(2).direct)
+    click('返回常规设置');click('常用项  3/5');assert(check(8):GetChecked() and not check(7):GetChecked())
+    clearRow(8);assert(not check(8):GetChecked());click('取消并返回');click('常用项  3/5')
+    assert(check(8):GetChecked());set(7,true);click('保存并预览常用页')
+    choose(135);choose(45);choose(180);assert(#messages==0 and #commands==0 and rolls==0)
     addon.settingsWindow:Hide();r3=false;edit.focused=true;edit.kind='PARTY';edit.languageID=7
-    edit.text='未发送的草稿';edit.cursor=3;poll();openFavorites();stick(-135);stick(-135)
+    edit.text='未发送的草稿';edit.cursor=3;poll();openFavorites();stick(135);stick(135)
     assert(label('回中直接发送') and #messages==0);stick(0,0);stick(0,0);checkHome()
     assert(#messages==1 and messages[1].text=='来门口' and messages[1].kind=='PARTY' and messages[1].language==7)
     local function same()assert(edit.text=='未发送的草稿' and edit.cursor==3 and edit.focused)end
-    same();openFavorites();choose(-45);checkHome();assert(rolls==1 and #messages==1);same()
+    same();openFavorites();choose(45);checkHome();assert(rolls==1 and #messages==1);same()
     print('PASS: .39 opt-in UI, old saved rows, automatic commands, edit/clear/cancel/reopen, preview, release once, separate draft')
-    edit.kind='WHISPER';edit.tell='青枫 归舟';openFavorites();choose(-135);checkHome();same()
+    edit.kind='WHISPER';edit.tell='青枫 归舟';openFavorites();choose(135);checkHome();same()
     assert(#messages==2 and messages[2].target=='青枫 归舟' and messages[2].kind=='WHISPER')
-    edit.tell='';openFavorites();choose(-135);checkPageDots(2);assert(#messages==2)
-    edit.kind='CHANNEL';edit.target=0;choose(-135);checkPageDots(2);assert(#messages==2)
-    edit.target=8;choose(-135);checkHome();assert(#messages==3 and messages[3].target==8);same()
-    edit.kind='BN_WHISPER';edit.tell='missing';openFavorites();choose(-135);checkPageDots(2)
-    assert(#whispers==0 and #messages==3);edit.tell='Friend';choose(-135);checkHome()
+    edit.tell='';openFavorites();choose(135);checkPageDots(2);assert(#messages==2)
+    edit.kind='CHANNEL';edit.target=0;choose(135);checkPageDots(2);assert(#messages==2)
+    edit.target=8;choose(135);checkHome();assert(#messages==3 and messages[3].target==8);same()
+    edit.kind='BN_WHISPER';edit.tell='missing';openFavorites();choose(135);checkPageDots(2)
+    assert(#whispers==0 and #messages==3);edit.tell='Friend';choose(135);checkHome()
     assert(#whispers==1 and whispers[1][1]==77 and whispers[1][2]=='来门口');same()
-    openFavorites();reject=true;choose(-135);checkPageDots(2);assert(#whispers==2);same()
-    edit.kind='GUILD';choose(-135);checkPageDots(2);assert(#messages==4);same();reject=false
-    fail=true;choose(-135);stick(0,0);assert(#messages==5);same();checkPageDots(2);fail=false
-    locked=true;choose(-135);locked=false;assert(#messages==5);checkPageDots(2)
-    addon.db.diagnosticNoCommands=true;choose(-135);addon.db.diagnosticNoCommands=false
-    assert(#messages==5);local row=saved(6);combat=true;Q.Use(6,row,edit);combat=false;assert(#messages==5)
-    edit.focused=false;Q.Use(6,row,edit);edit.focused=true;assert(#messages==5)
-    assert(Q.Save(configured('来门口',false)));local previous=saved(6)
-    assert(Q.Save(configured('来门口',true)));Q.Use(6,previous,edit);assert(#messages==5)
-    assert(Q.Save(configured('来门口','true')));assert(not saved(6).direct)
-    assert(Q.Save(configured('来门口',false)));choose(-135);checkHome();assert(#messages==5 and edit.text=='未发送的草稿来门口')
+    openFavorites();reject=true;choose(135);checkPageDots(2);assert(#whispers==2);same()
+    edit.kind='GUILD';choose(135);checkPageDots(2);assert(#messages==4);same();reject=false
+    fail=true;choose(135);stick(0,0);assert(#messages==5);same();checkPageDots(2);fail=false
+    locked=true;choose(135);locked=false;assert(#messages==5);checkPageDots(2)
+    addon.db.diagnosticNoCommands=true;choose(135);addon.db.diagnosticNoCommands=false
+    assert(#messages==5);local row=saved(8);combat=true;Q.Use(8,row,edit);combat=false;assert(#messages==5)
+    edit.focused=false;Q.Use(8,row,edit);edit.focused=true;assert(#messages==5)
+    assert(Q.Save(configured('来门口',false)));local previous=saved(8)
+    assert(Q.Save(configured('来门口',true)));Q.Use(8,previous,edit);assert(#messages==5)
+    assert(Q.Save(configured('来门口','true')));assert(not saved(8).direct)
+    assert(Q.Save(configured('来门口',false)));choose(135);checkHome();assert(#messages==5 and edit.text=='未发送的草稿来门口')
     print('PASS: .39 channel/character and Battle.net delivery, no default recipient, rollback, disabled and stale flags, failure without retry')
     edit.text='未发送的草稿';edit.cursor=3;edit.kind='WHISPER';edit.sticky='WHISPER';edit.tell='青枫 归舟';edit.target=8
     local setter=edit.SetText
@@ -1659,18 +1661,18 @@ do
     local function intact()
         same();assert(edit.kind=='WHISPER' and edit.sticky=='WHISPER' and edit.tell=='青枫 归舟' and edit.target==8)
     end
-    assert(Q.Save(configured('/wave',true)));openFavorites();choose(-135);checkHome();intact()
+    assert(Q.Save(configured('/wave',true)));openFavorites();choose(135);checkHome();intact()
     assert(#commands==1 and commands[1][1]=='/wave' and #messages==5)
-    assert(Q.Save(configured('/p 集合',true)));openFavorites();choose(-135);checkHome();intact()
+    assert(Q.Save(configured('/p 集合',true)));openFavorites();choose(135);checkHome();intact()
     assert(#commands==2 and commands[2][1]=='集合' and commands[2][2]=='PARTY')
-    assert(Q.Save(configured('/wave',true)));fail=true;openFavorites();choose(-135);stick(0,0);fail=false
+    assert(Q.Save(configured('/wave',true)));fail=true;openFavorites();choose(135);stick(0,0);fail=false
     assert(#commands==3);checkPageDots(2);intact()
     local oldAlias=SLASH_SCRIPT1;SLASH_SCRIPT1='/脚本'
     for _,blocked in ipairs({'/cast example','/script example','/run example','/脚本 example'}) do
-        assert(Q.Save(configured(blocked,true)));choose(-135);assert(#commands==3);intact();checkPageDots(2)
+        assert(Q.Save(configured(blocked,true)));choose(135);assert(#commands==3);intact();checkPageDots(2)
     end
     SLASH_SCRIPT1=oldAlias
-    assert(Q.Save(configured('/wave',false)));edit.text='';choose(-135);checkHome()
+    assert(Q.Save(configured('/wave',false)));edit.text='';choose(135);checkHome()
     assert(edit.text=='/wave' and #commands==3 and #messages==5)
     edit.SetText=setter;edit.SendText=nil;addon.HideWheel();Q.Save({})
     C_ChatInfo,C_BattleNet,BNet_GetBNetIDAccount,RandomRoll,IsSecureCmd=prevChat,prevBN,prevLookup,prevRoll,prevSecure
@@ -1703,14 +1705,14 @@ do
     choose(-90);assert(label('Whispers') and label('Back') and not label('LB') and not label('RB'))
     stick(90);assert(label('Recent #1'));stick(0,0);choose(-90)
     click('Favorites  0/5');assert(ChatCatFavoritesPane.shown and button('Back to General'))
-    local valid,why=addon.Favorites.Save({[6]={label='TooLong',text='message'}})
-    assert(not valid and why=='Lower left: Names can have up to 5 characters.')
-    ChatCatFavorite6Name:SetText('Party');ChatCatFavorite6Text:SetText('集合')
+    local valid,why=addon.Favorites.Save({[8]={label='TooLong',text='message'}})
+    assert(not valid and why=='Upper left: Names can have up to 5 characters.')
+    ChatCatFavorite8Name:SetText('Party');ChatCatFavorite8Text:SetText('集合')
     click('Save and Preview');assert(label('Favorites') and label('Reload') and label('Follow') and label('Roll'))
-    assert(label('Tap: settings'));stick(-135);assert(label('Append to draft') and label('集合'));stick(0,0)
+    assert(label('Tap: settings'));stick(135);assert(label('Append to draft') and label('集合'));stick(0,0)
     click('Back to General');click('Language: English')
     assert(addon.db.language=='zhCN' and label('常用页') and label('Party') and label('跟随'))
-    assert(addon.Favorites.List()[6].text=='集合' and button('常用项  1/5'))
+    assert(addon.Favorites.List()[8].text=='集合' and button('常用项  1/5'))
     GetLocale=function()return 'enUS' end
     channels={6,'General - Stormwind City',false,4,'Trade - City',false,8,'Looking For Group',false}
     addon.ShowWheel(nil,true);assert(label('聊天频道') and label('综合'))

@@ -113,7 +113,7 @@ end
 
 -- Favorites are stored by physical sector. Deleting a row must not move the
 -- other entries. Missing or non-boolean direct flags never opt a user in.
-local Q = { slots = { {7,'Left'}, {6,'LowerLeft'}, {5,'Down'}, {4,'LowerRight'}, {3,'Right'} }, nameLimit=5, byteLimit=255 }
+local Q = { slots = { {7,'Left'}, {8,'UpperLeft'}, {1,'Up'}, {2,'UpperRight'}, {3,'Right'} }, nameLimit=5, byteLimit=255 }
 addon.Favorites = Q
 local function plain(value)
     if type(value) ~= 'string' or value:find('[%c|]') then return nil end
