@@ -4,7 +4,7 @@
 
 《魔兽世界：无限》国服手柄聊天插件。用右摇杆切换频道、编辑草稿、翻看聊天记录，也能从好友列表和队伍浏览器直接密语或邀请玩家。
 
-**当前版本：`1.0.0-zhCN.54`** · [English quick start](#english-quick-start) · [安装与更新](#安装与更新) · [按键速查](#按键速查) · [聊天浏览](#聊天浏览) · [好友和队伍浏览器](#好友和队伍浏览器)
+**当前版本：`1.0.0-zhCN.55`** · [English quick start](#english-quick-start) · [安装与更新](#安装与更新) · [按键速查](#按键速查) · [聊天浏览](#聊天浏览) · [好友和队伍浏览器](#好友和队伍浏览器)
 
 ## 安装与更新
 
@@ -39,7 +39,7 @@
 ## 聊天轮盘
 
 - **频道页**：从正上方开始，顺时针依次为「说」「队伍」「团队」「公会」「密语」「交易」「寻求组队」「大脚世界频道」。左上找不到大脚世界频道时改为「综合」，图标不变。切换频道只改变输入目标，不发送草稿。
-- **常用页**：左下重载，正下跟随选中的玩家，右下 Roll 点（1–100）。其余五格可自定义。
+- **常用页**：左下跟随选中的玩家，正下重载，右下 Roll 点（1–100）。其余五格可自定义。
 - **草稿编辑**：短按 R3 后，圆心只显示手柄的原生 R3 图标，上下两格分别是「删除」和「清空」。删除从草稿末尾开始，每次一个字符，汉字、标点和空格都算。
 
 当前不可用的频道会置灰，例如未组队时的「队伍」。插件按频道名称查找编号，不会自动加入频道。需要加入大脚世界频道时，可在原生聊天框输入 `/join 大脚世界频道`。
@@ -114,7 +114,7 @@ Copy `ChatCat.toc`, all seven top-level `.lua` files and the `Textures` folder i
 
 - **Language:** Click the cat on the minimap. The button next to General cycles through Auto, English and Chinese. On a Chinese client, click **语言：跟随客户端** once for English. Your choice applies immediately and is saved for the account.
 - **Wheel:** Point the right stick at an item, then release to select. Press **LB** or **RB** to switch between Channels and Favorites. Point down on Channels for the seven most recent whisper contacts, then down again to go back.
-- **Favorites:** The bottom three slots are Reload (lower left), Follow (down) and Roll (lower right). Custom items previously in those slots move to the corresponding top slots.
+- **Favorites:** The bottom three slots are Follow (lower left), Reload (down) and Roll (lower right). Custom items previously in those slots move to the corresponding top slots.
 - **R3:** Tap the right stick button to edit your draft, or to configure the five custom slots on Favorites. In the editor, up deletes one character and down clears the draft. Tap R3 again to exit.
 - **Browse:** Hold R3 to enter or leave. Move the stick up or down to read messages, **LB / RB** to switch chat tabs, and tap R3 for the latest message. When the action bar appears, use the D-pad: left to whisper, right to invite, up to ignore and down to report.
 

@@ -2,7 +2,7 @@
 -- so upgrading doesn't need to touch the user's WTF folder.
 local packageName, addon = ...
 local L = addon.L
-addon.VERSION = '1.0.0-zhCN.54'
+addon.VERSION = '1.0.0-zhCN.55'
 addon.art = 'Interface\\AddOns\\' .. packageName .. '\\Textures\\'
 local host = CreateFrame('Frame')
 local function preferences()

@@ -20,7 +20,7 @@ end
 local pages = {
     CHANNELS = {},
     COMMANDS = {
-        [6]=command('Reload','reload','RELOAD'), [5]=command('Follow','follow','FOLLOW'),
+        [6]=command('Follow','follow','FOLLOW'), [5]=command('Reload','reload','RELOAD'),
         [4]=command('Roll','roll','ROLL'),
     },
     WHISPERS = {},

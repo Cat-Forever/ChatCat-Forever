@@ -584,9 +584,9 @@ w.scripts.OnEvent(w,'GROUP_ROSTER_UPDATE')
 assert(not dims[2].shown and dims[3].shown and not dims[4].shown)
 -- Both shoulders wrap between the two pages. Don't reinterpret a held
 -- direction on the new page, even if it would now point at Reload.
-stick(-135);page();stick(-135);stick(0,0);assert(not calls.reload)
+stick(-90);page();stick(-90);stick(0,0);assert(not calls.reload)
 checkLights(nil);checkPageDots(2)
-local fixedIcons={[4]='commands_roll',[5]='commands_follow',[6]='commands_reload'}
+local fixedIcons={[4]='commands_roll',[5]='commands_reload',[6]='commands_follow'}
 checkArtwork(fixedIcons)
 assert(not label('上一页') and not label('重载界面'))
 for i,t in ipairs(lights) do assert(not t.shown and not dims[i].shown) end
@@ -607,13 +607,14 @@ local function openFavorites()
     checkHome();page();checkPageDots(2);assert(label('常用页'))
 end
 choose(90);checkPageDots(2)
-stick(-135);shoulders.owner.scripts.OnClick(shoulders.owner,'LeftButton',true)
+stick(-90);shoulders.owner.scripts.OnClick(shoulders.owner,'LeftButton',true)
 stick(0,0);checkPageDots(2);assert(not calls.reload)
 shoulders.owner.scripts.OnClick(shoulders.owner,'LeftButton',false);checkHome()
-page('PADLSHOULDER');checkPageDots(2);stick(-90);checkLights(5);page('PADLSHOULDER')
+page('PADLSHOULDER');checkPageDots(2);stick(-135);checkLights(6);page('PADLSHOULDER')
 stick(0,0);checkHome();assert(not calls.follow)
-page('PADLSHOULDER');choose(-90);checkHome()
-openFavorites();choose(-135);checkHome()
+page('PADLSHOULDER');choose(-135);checkHome()
+assert(calls.follow==1 and not calls.reload)
+openFavorites();choose(-90);checkHome()
 assert(calls.follow==1 and calls.reload==1 and edit.text=='组队来人')
 checkDial(); choose(90); assert(edit.kind=='SAY')
 local hub,footerArt
@@ -663,7 +664,7 @@ stick(0,0); assert(edit.text=='' and edit.cursor==0 and not clearGlow.shown)
 pressR3(); assert(not hub.shown and footerArt.shown); choose(30); assert(edit.kind=='PARTY')
 page();assert(footer.text=='R3 短按设置 · 长按浏览')
 edit.text='未发送的草稿'
-stick(-135);pressR3();poll()
+stick(-90);pressR3();poll()
 assert(not w.shown and not binding and not next(shoulders.bindings) and not edit.focused and not hub.shown)
 assert(addon.settingsWindow.shown and ChatCatFavoritesPane.shown and edit.text=='未发送的草稿' and calls.reload==1)
 addon.settingsWindow:Hide();edit.focused=true;poll();checkHome()
@@ -679,7 +680,7 @@ edit.focused=false; frames[1].scripts.OnUpdate(frames[1],0.001)
 assert(not binding and not w:IsShown()) -- release before next 100ms focus check
 local changes=edit.updated
 addon.ShowWheel(nil,true);whisperPage();choose(70);assert(edit.updated==changes);back()
-addon.PreviewFavorites();choose(-135);assert(calls.reload==1 and not binding and not next(shoulders.bindings))
+addon.PreviewFavorites();choose(-90);assert(calls.reload==1 and not binding and not next(shoulders.bindings))
 addon.HideWheel(); r3=true; edit.focused=true; poll()
 assert(w:IsShown() and not binding and not hub.shown) -- already held before focus
 r3=false; poll(); assert(binding==guard and not hub.shown)
@@ -900,8 +901,8 @@ do
     assert(not B.Active() and w.shown and w.alpha==1 and not hub.shown and binding==guard)
     assert(not mark.shown and not bar.shown and not next(padBinds) and a.allowed);draft()
     -- Do not execute an armed command when pressing R3 or releasing the stick.
-    page();checkPageDots(2);stick(-135);hold();stick(0,0);tick();draft()
-    stick(-90);exitBrowse();stick(-135);stick(0,0);draft();checkPageDots(2)
+    page();checkPageDots(2);stick(-90);hold();stick(0,0);tick();draft()
+    stick(-90);exitBrowse();stick(-90);stick(0,0);draft();checkPageDots(2)
     page();checkPageDots(1);pressR3();assert(hub.shown)
     stick(-90);hold();stick(0,0);exitBrowse();draft()
     -- Short click is handled on release; movement while held cannot clear.
@@ -1529,7 +1530,7 @@ do
     click('取消并返回');click('常用项  5/5')
     assert(_G[addonName..'Favorite2Text']:GetText()=='/roll 1 20')
     click('保存并预览常用页');assert(addon.preview and label('常用页') and not label('常用命令'))
-    checkArtwork({'commands_favorite','commands_favorite','commands_favorite','commands_roll','commands_follow','commands_reload','commands_favorite','commands_favorite'})
+    checkArtwork({'commands_favorite','commands_favorite','commands_favorite','commands_roll','commands_reload','commands_follow','commands_favorite','commands_favorite'})
     local draft=edit.text;choose(-45);choose(45);choose(135);assert(#rolls==0 and edit.text==draft);checkPageDots(2)
     addon.settingsWindow:Hide();edit.focused=true;r3=false;edit.text='';poll();openFavorites()
     choose(90);assert(edit.text=='正上');checkHome();openFavorites();choose(0);assert(edit.text=='正上正右');checkHome()
@@ -1563,10 +1564,10 @@ do
     edit.focused=true;edit.kind='WHISPER';edit.tell='青枫 归舟';edit.text=draft
     r3=false;poll();openFavorites()
     UnitExists=function()return false end
-    choose(-90);checkPageDots(2);assert(calls.follow==hits and calls.error:find('跟随'))
+    choose(-135);checkPageDots(2);assert(calls.follow==hits and calls.error:find('跟随'))
     UnitExists=exists;FollowUnit=function()return false end
-    choose(-90);checkPageDots(2);assert(calls.follow==hits)
-    FollowUnit=follow;choose(-90);checkHome();stick(0,0);assert(calls.follow==hits+1)
+    choose(-135);checkPageDots(2);assert(calls.follow==hits)
+    FollowUnit=follow;choose(-135);checkHome();stick(0,0);assert(calls.follow==hits+1)
     assert(addon.Favorites.Save({[2]={label='跟上',text='/follow'},[7]={label='集合',text='到啦'}}))
     openFavorites();choose(45);checkHome();assert(calls.follow==hits+2)
     openFavorites();edit.SetText=function()error('not editable')end
