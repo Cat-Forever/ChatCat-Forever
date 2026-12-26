@@ -1,4 +1,4 @@
-"""Rebuild ChatCat's two Favorites icons. Use Python, Pillow and NumPy."""
+"""Rebuild ChatCat's Favorites icons. Use Python, Pillow and NumPy."""
 import re,sys,math
 from pathlib import Path
 import numpy as np
@@ -148,5 +148,18 @@ def favorite():
     shade(E(76,91,9),'86261e c0482e 9e3424',b=1.3);star=P('76 83 78 89 84 91 78 93 76 99 74 93 68 91 74 89');edge(star,.85,'67231b');shade(star,brass,b=1)
     finish('commands_favorite',107,-4)
 
+def links():
+    global art
+    art=new('RGBA')
+    # A brass-rimmed chat bubble with two interlocking links.
+    bubble=P('31 20 96 20 Q 114 20 115 38 115 77 Q 114 95 95 96 62 96 32 116 35 96 Q 12 96 12 77 12 39 Q 12 20 31 20')
+    edge(bubble,3,ink);shade(bubble,brass,b=3)
+    inset=P('32 26 95 26 Q 109 26 109 39 109 76 Q 109 89 94 89 59 89 40 103 42 89 32 89 Q 18 89 18 76 18 40 Q 18 26 32 26')
+    edge(inset,1.6);shade(inset,'4a9cbd 246387 163360 121a30',b=3)
+    for stroke in ('65 44 50 44 C 31 44 31 71 50 71 65 71', '63 44 78 44 C 97 44 97 71 78 71 63 71', '54 57 74 57'):
+        m=turn(L(stroke,8.6),34,(64,57))
+        edge(m,2.2,ink);shade(m,'ffffdb ffd582 e49038 bd6422',b=2.1)
+    finish('commands_links',106,-4)
+
 if __name__=='__main__':
-    die();favorite()
+    die();favorite();links()

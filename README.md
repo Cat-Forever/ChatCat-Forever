@@ -4,12 +4,12 @@
 
 《魔兽世界：无限》国服手柄聊天插件。用右摇杆切换频道、编辑草稿、翻看聊天记录，也能从好友列表和队伍浏览器直接密语或邀请玩家。
 
-**当前版本：`1.0.0-zhCN.55`** · [English quick start](#english-quick-start) · [安装与更新](#安装与更新) · [按键速查](#按键速查) · [聊天浏览](#聊天浏览) · [好友和队伍浏览器](#好友和队伍浏览器)
+**当前版本：`1.0.0-zhCN.57`** · [English quick start](#english-quick-start) · [安装与更新](#安装与更新) · [按键速查](#按键速查) · [聊天链接](#聊天链接) · [聊天浏览](#聊天浏览) · [好友和队伍浏览器](#好友和队伍浏览器)
 
 ## 安装与更新
 
 1. 退出游戏，下载并解压 [main 分支 ZIP](https://github.com/Cat-Forever/ChatCat-Forever/archive/refs/heads/main.zip)。
-2. 在 `_forever_/Interface/AddOns/` 下新建 `ChatCat` 文件夹。把解压目录里的 `ChatCat.toc`、全部 7 个 `.lua` 文件（包括 `Locale.lua`）和整个 `Textures` 文件夹复制进去。
+2. 在 `_forever_/Interface/AddOns/` 下新建 `ChatCat` 文件夹。复制根目录的 `ChatCat.toc`、全部 10 个 `.lua` 文件、`LICENSE-ControllerCompanion.txt` 和整个 `Textures` 文件夹。
 3. 启动游戏，在插件列表中启用 **ChatCat**。非战斗状态下打开聊天输入框，轮盘默认自动出现。
 
 安装后，文件路径应为 `_forever_/Interface/AddOns/ChatCat/ChatCat.toc`。如果插件列表里找不到它，先检查中间是否多了一层 `ChatCat-Forever-main`。
@@ -39,7 +39,7 @@
 ## 聊天轮盘
 
 - **频道页**：从正上方开始，顺时针依次为「说」「队伍」「团队」「公会」「密语」「交易」「寻求组队」「大脚世界频道」。左上找不到大脚世界频道时改为「综合」，图标不变。切换频道只改变输入目标，不发送草稿。
-- **常用页**：左下跟随选中的玩家，正下重载，右下 Roll 点（1–100）。其余五格可自定义。
+- **常用页**：正上默认打开聊天链接，关闭后可自定义。左下跟随选中的玩家，正下重载，右下 Roll 点（1–100）。其余四格可自定义。
 - **草稿编辑**：短按 R3 后，圆心只显示手柄的原生 R3 图标，上下两格分别是「删除」和「清空」。删除从草稿末尾开始，每次一个字符，汉字、标点和空格都算。
 
 当前不可用的频道会置灰，例如未组队时的「队伍」。插件按频道名称查找编号，不会自动加入频道。需要加入大脚世界频道时，可在原生聊天框输入 `/join 大脚世界频道`。
@@ -54,9 +54,11 @@
 
 ### 常用页与自定义项
 
-在常用页**短按 R3**，或打开 **ChatCat 设置 → 常用项**，可以分别设置正左、左上、正上、右上、正右五格。每格名称最多 5 个字，内容最多 255 字节。配置由同一游戏账号的角色共享。要移除一格，点「清除」后保存。
+在常用页**短按 R3**，或打开 **ChatCat 设置 → 常用项**，可以分别设置正左、左上、右上、正右四格。每格名称最多 5 个字，内容最多 255 字节。配置由同一游戏账号的角色共享。要移除一格，点「清除」后保存。
 
-从 `.51`、`.52` 或 `.53` 升级到新版时，原左下、正下、右下的自定义项分别移到左上、正上、右上，正左和正右不变。「直接发送」设置一并保留。
+**「启用聊天链接」默认勾选。** 取消勾选后会多出「正上」一行，可设置第五个常用项。点击「保存常用项」或「保存并预览常用页」后生效。关闭时停止收集新链接，已有记录保留。
+
+重新启用聊天链接只会隐藏正上方已保存的常用项，不会删除内容或「直接发送」设置。再次关闭即可恢复。也可在开启时点「取回原正上项」，把它移到其他空位，确认后保存。
 
 | 「直接发送」 | 摇杆回中后 |
 | --- | --- |
@@ -67,6 +69,15 @@
 例如，名称填「集合」，内容填「我到门口了，等你们」，不勾选「直接发送」，就能在发送前补上地点。用「保存并预览常用页」检查位置时，不会发送消息或执行命令。
 
 操作成功后回到频道页。选中空位或插件检测到失败时，停留在常用页。无法确认发送目标时不会切到其他频道，也不会自动重试。
+
+## 聊天链接
+
+打开聊天框 → 按 **LB / RB** 进入常用页 → 右摇杆指向正上方「聊天链接」并回中。此功能改编自 **ControllerCompanion**，不需要安装原插件。窗口沿用 ChatCat 的语言设置。
+
+- **LB / RB** 切换聊天、物品、任务、专业、拾取、制作六个分类。十字键上下选择、左右翻页，右摇杆上下滚动。
+- **A** 打开分享菜单。选择「插入当前草稿」只在光标处插入链接；选择说、队伍、团队、公会、最近的角色密语对象或已加入频道，会直接发送这条链接，不会发出草稿。**B** 返回或关闭。
+- **X** 试穿或结束试穿，试穿时左右拨动右摇杆旋转模型。**Y** 隐藏或显示仅在公共频道出现的链接。按键以 Xbox 布局为例。
+- 从启用新版开始收集，不读取旧聊天记录或 ControllerCompanion 存档。账号共享最近 200 条聊天链接，拾取和制作各 100 条。保存链接及来源、时间、次数等信息，不保存周围的聊天正文。可在常用项设置中连续点两次「清空链接记录」。
 
 ## 聊天浏览
 
@@ -110,12 +121,13 @@
 
 ## English quick start
 
-Copy `ChatCat.toc`, all seven top-level `.lua` files and the `Textures` folder into `_forever_/Interface/AddOns/ChatCat/`. Enable ChatCat and open the chat input outside combat.
+Copy `ChatCat.toc`, all ten top-level `.lua` files, `LICENSE-ControllerCompanion.txt` and the `Textures` folder into `_forever_/Interface/AddOns/ChatCat/`. Enable ChatCat and open the chat input outside combat.
 
 - **Language:** Click the cat on the minimap. The button next to General cycles through Auto, English and Chinese. On a Chinese client, click **语言：跟随客户端** once for English. Your choice applies immediately and is saved for the account.
 - **Wheel:** Point the right stick at an item, then release to select. Press **LB** or **RB** to switch between Channels and Favorites. Point down on Channels for the seven most recent whisper contacts, then down again to go back.
-- **Favorites:** The bottom three slots are Follow (lower left), Reload (down) and Roll (lower right). Custom items previously in those slots move to the corresponding top slots.
-- **R3:** Tap the right stick button to edit your draft, or to configure the five custom slots on Favorites. In the editor, up deletes one character and down clears the draft. Tap R3 again to exit.
+- **Favorites:** Up opens Chat Links by default. Uncheck **Enable Chat Links** in Favorites settings to customize a fifth slot (Up), then save. This pauses collection without clearing link history. Re-enabling Chat Links hides your saved top favorite without deleting it. The bottom three slots are Follow (lower left), Reload (down) and Roll (lower right).
+- **Chat Links:** Adapted from ControllerCompanion, no separate installation needed. Use LB / RB for tabs, A to choose a destination, X to try on items, Y to filter public channels and B to go back. Inserting adds to the current draft; sending shares just the link. Clear the saved history in Favorites settings.
+- **R3:** Tap the right stick button to edit your draft, or to configure custom slots on Favorites. In the editor, up deletes one character and down clears the draft. Tap R3 again to exit.
 - **Browse:** Hold R3 to enter or leave. Move the stick up or down to read messages, **LB / RB** to switch chat tabs, and tap R3 for the latest message. When the action bar appears, use the D-pad: left to whisper, right to invite, up to ignore and down to report.
 
 ## 开发与测试
@@ -126,10 +138,12 @@ Copy `ChatCat.toc`, all seven top-level `.lua` files and the `Textures` folder i
 lua5.1 tests/wheel.lua
 ```
 
-入口会一并运行好友和轮盘绘制测试。测试模拟聊天框、手柄和界面 API；实际图集、缩放和手柄响应仍需在游戏中检查。
+入口会一并运行聊天链接、语言、好友和轮盘绘制测试。测试模拟聊天框、手柄和界面 API；实际图集、缩放和手柄响应仍需在游戏中检查。
 
-`tools/edit_art.py` 生成备用编辑圆心，`tools/quick_icons.py` 生成骰子和羽笔卷轴图标。重新生成贴图需要 Python、Pillow 和 NumPy，玩家安装插件不需要这些依赖。
+`tools/edit_art.py` 生成备用编辑圆心，`tools/quick_icons.py` 生成骰子、羽笔卷轴和聊天链接图标。重新生成贴图需要 Python、Pillow 和 NumPy，玩家安装插件不需要这些依赖。
 
 ## 致谢
+
+聊天链接功能改编自 Mathis Becker 的 ControllerCompanion v1.2.4。`ChatLinks.lua`、`LinkSkin.lua`、`LinksMenu.lua` 中包含其代码。Copyright (c) 2026 Mathis Becker，按 [MIT 许可证](LICENSE-ControllerCompanion.txt) 使用和分发。
 
 ChatCat 的早期手柄交互实验基于 PadPilot 的 [VoiceWheel](https://www.curseforge.com/wow/addons/padpilot-voicewheel)。自 `1.0.0-zhCN.36` 起，ChatCat 重新实现了启动、设置、命令、小地图、轮盘会话和摇杆交互。感谢原作者的启发。本项目为非官方插件，不代表原作者或暴雪。

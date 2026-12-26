@@ -17,6 +17,7 @@ local paints = {{1,1,1},{.5,.77,1},{1,.64,.50},{.58,1,.75}}
 local function command(textKey, art, action)
     return {textKey=textKey, icon='commands_'..art, command=action}
 end
+local chatLinks = command('ChatLinks','links','LINKS')
 local pages = {
     CHANNELS = {},
     COMMANDS = {
@@ -35,6 +36,7 @@ local function loadFavorites()
         local entry = items[slot]
         pages.COMMANDS[slot] = entry and {label=entry.label, icon='commands_favorite', favorite=entry} or nil
     end
+    if addon.db.chatLinksEnabled ~= false then pages.COMMANDS[1] = chatLinks end
 end
 local function Degrees(index)
     return 90 - (index-1)*45
@@ -86,6 +88,7 @@ local function RefreshCenterHint()
         local entry = pages.COMMANDS[selected]
         local hint
         if entry and entry.favorite then hint = addon.Favorites.Hint(entry.favorite)
+        elseif entry and entry.command=='LINKS' then hint = L.LinksHint
         elseif entry and entry.command=='ROLL' then hint = '|cffffd477'..L.Roll..'|r\n1 – 100' end
         centerHint:SetShown(hint~=nil)
         if hint then centerHint:SetText(hint) end
@@ -957,6 +960,13 @@ local function commit()
             local applied
             if entry.favorite then
                 applied = addon.Favorites.Use(selected,entry.favorite,activeEditBox)
+            elseif entry.command == 'LINKS' then
+                if not addon.Links or not addon.Links.BuildMenu or not addon.Links.CreateWindow then
+                    addon.Notify(L.LinksRestart)
+                    return
+                end
+                addon.Links.Open(activeEditBox)
+                return
             elseif entry.command then
                 applied = addon.ExecuteCommand(entry.command)
             end
@@ -1073,6 +1083,7 @@ function addon.HideWheel()
 end
 function addon.ShowWheel(box, preview)
     if not wheel or (InCombatLockdown and InCombatLockdown()) then return end
+    if addon.Links and addon.Links.IsOpen() then return end
     if not preview and (not box or not box:HasFocus() or Browse.MenuOpen()) then return end
     addon.HideWheel()
     resetGesture()

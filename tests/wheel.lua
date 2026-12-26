@@ -19,6 +19,7 @@ end
 function methods:SetScript(k,fn) self.scripts[k]=fn end
 function methods:RegisterEvent(e) self.events[e]=true end
 function methods:UnregisterEvent(e) self.events[e]=nil end
+function methods:UnregisterAllEvents() self.events={} end
 function methods:CreateTexture(_,layer,template,level) local t=widget(); t.level=level; table.insert(self.textures,t); return t end
 function methods:CreateMaskTexture() return widget() end
 function methods:CreateFontString()
@@ -53,6 +54,8 @@ function methods:ClearFocus() end
 function methods:IsVisible() return self.shown end
 function UnitGUID() return 'TestGUID' end
 function GetLocale() return 'zhCN' end
+LOOT_ITEM_SELF='You receive loot: %s.'
+TRADESKILL_LOG_FIRSTPERSON='You create %s.'
 function GetNormalizedRealmName() return '甲服' end
 function RegionalUniqueNamesEnabled() return false end -- legacy compatibility fixtures
 function methods:SetShown(v) self.shown=v end
@@ -181,8 +184,9 @@ end
 assert(addon.db.exclusiveR3==nil and addon.SetExclusiveR3==nil)
 do
     local items,count=addon.Favorites.List()
-    assert(count==5 and items[8].direct and items[8].text=='门口' and items[2].action=='ROLL')
-    assert(items[1].text=='嗨' and not items[1].direct and items[7].text=='/wave' and items[3].text=='/thanks')
+    assert(count==4 and items[8].direct and items[8].text=='门口' and items[2].action=='ROLL')
+    local previous=addon.Favorites.PreviousTop()
+    assert(not items[1] and previous.text=='嗨' and not previous.direct and items[7].text=='/wave' and items[3].text=='/thanks')
     for slot=4,6 do assert(not addon.db.favorites[slot]) end
     assert(addon.Favorites.Save({}))
 end
@@ -548,7 +552,7 @@ end
 local function click(part) local b=button(part);assert(b.enabled~=false);b.scripts.OnClick(b) end
 addon.ShowVoiceWheelGUI()
 assert(not pcall(button,'密语好友') and not _G[addonName..'FriendFilter'])
-assert(button('常用项  0/5').width==255)
+assert(button('常用项  0/4').width==255)
 addon.settingsWindow:Hide()
 assert(edit.text=='组队来人' and binds==1 and pingCount==0)
 print('PASS: bidirectional recency, entry-only default, stay after selection, two dots, 8 sectors, stable selection, same-realm dedup, Battle.net, legacy pins ignored, contact picker removed')
@@ -586,7 +590,7 @@ assert(not dims[2].shown and dims[3].shown and not dims[4].shown)
 -- direction on the new page, even if it would now point at Reload.
 stick(-90);page();stick(-90);stick(0,0);assert(not calls.reload)
 checkLights(nil);checkPageDots(2)
-local fixedIcons={[4]='commands_roll',[5]='commands_reload',[6]='commands_follow'}
+local fixedIcons={[1]='commands_links',[4]='commands_roll',[5]='commands_reload',[6]='commands_follow'}
 checkArtwork(fixedIcons)
 assert(not label('上一页') and not label('重载界面'))
 for i,t in ipairs(lights) do assert(not t.shown and not dims[i].shown) end
@@ -606,7 +610,7 @@ end
 local function openFavorites()
     checkHome();page();checkPageDots(2);assert(label('常用页'))
 end
-choose(90);checkPageDots(2)
+choose(45);checkPageDots(2)
 stick(-90);shoulders.owner.scripts.OnClick(shoulders.owner,'LeftButton',true)
 stick(0,0);checkPageDots(2);assert(not calls.reload)
 shoulders.owner.scripts.OnClick(shoulders.owner,'LeftButton',false);checkHome()
@@ -1499,9 +1503,9 @@ end
 
 -- Game-driven /roll and the five user-configured directions.
 local function clearRow(slot)
-    local y = _G[addonName..'Favorite'..slot..'Name'].point[5]
+    local group = _G[addonName..'Favorite'..slot..'Name'].point[2]
     for _,f in ipairs(frames) do
-        if f.text=='清除' and f.point[5]==y then f.scripts.OnClick(f);return end
+        if f.text=='清除' and f.point[2]==group then f.scripts.OnClick(f);return end
     end
     error('missing clear button')
 end
@@ -1519,21 +1523,22 @@ do
     local function save()click('保存常用项')end
     local function checkRoll(n,a,b) assert(#rolls==n and rolls[n][1]==a and rolls[n][2]==b)end
     assert(count()==0)
-    addon.ShowVoiceWheelGUI();click('常用项  0/5');row(8,'集合','我在门口');row(2,'骰子','/roll 1 20');row(7,'表情','/wave')
-    row(3,'三','正右');row(1,'一','正上');save()
-    assert(count()==5 and GamepadChatWheelDB.favorites[8].text=='我在门口')
+    addon.ShowVoiceWheelGUI();click('常用项  0/4');row(8,'集合','我在门口');row(2,'骰子','/roll 1 20');row(7,'表情','/wave')
+    row(3,'三','正右');save()
+    assert(count()==4 and GamepadChatWheelDB.favorites[8].text=='我在门口')
     row(7,'','只填内容');row(2,'改名','/roll');save();assert(Q.List()[2].label=='骰子')
     row(7,'不通过','/roll 100 1');save();assert(Q.List()[7].text=='/wave')
     row(7,'禁止','包含|cffff0000颜色');save();assert(Q.List()[7].text=='/wave')
     assert(not Q.Save({[8]={label='一个超长名称',text='不应保存'}}))
     assert(not Q.Save({[2]={label='长度',text=string.rep('你',86)}}))
-    click('取消并返回');click('常用项  5/5')
+    click('取消并返回');click('常用项  4/4')
     assert(_G[addonName..'Favorite2Text']:GetText()=='/roll 1 20')
     click('保存并预览常用页');assert(addon.preview and label('常用页') and not label('常用命令'))
-    checkArtwork({'commands_favorite','commands_favorite','commands_favorite','commands_roll','commands_reload','commands_follow','commands_favorite','commands_favorite'})
+    checkArtwork({'commands_links','commands_favorite','commands_favorite','commands_roll','commands_reload','commands_follow','commands_favorite','commands_favorite'})
+    choose(90);assert(addon.preview and not addon.Links.IsOpen())
     local draft=edit.text;choose(-45);choose(45);choose(135);assert(#rolls==0 and edit.text==draft);checkPageDots(2)
     addon.settingsWindow:Hide();edit.focused=true;r3=false;edit.text='';poll();openFavorites()
-    choose(90);assert(edit.text=='正上');checkHome();openFavorites();choose(0);assert(edit.text=='正上正右');checkHome()
+    choose(0);assert(edit.text=='正右');checkHome()
     edit.text='草稿：';openFavorites()
     assert(label('常用页'));stick(-45);checkLights(4);assert(label('1 – 100'));stick(-45);assert(#rolls==0)
     local kind, recipient, writes = edit.kind, edit.tell, edit.updated
@@ -1551,7 +1556,7 @@ do
     RandomRoll=nil;choose(-45);assert(calls.error:find('掷骰子'));checkPageDots(2)
     RandomRoll=function()rolls[#rolls+1]={1,100};error('refused')end;choose(-45);assert(#rolls==4)
     combat=true;assert(not addon.ExecuteCommand('ROLL'));combat=false;assert(#rolls==4);checkPageDots(2)
-    addon.ShowVoiceWheelGUI();click('常用项  1/5');clearRow(8);save();assert(count()==0)
+    addon.ShowVoiceWheelGUI();click('常用项  1/4');clearRow(8);save();assert(count()==0)
     checkArtwork(fixedIcons)
     assert(sent==0);addon.settingsWindow:Hide();addon.HideWheel();RandomRoll,SendChatMessage=oldRoll,oldSend
     print('PASS: .37 favorites page, physical directions, roll ranges, no repeat/auto-send, safe draft handling, settings persistence and validation, live refresh, cancellation, preview, combat')
@@ -1607,19 +1612,19 @@ do
     local function configured(value,send)
         return {[8]={label='通知',text=value,direct=send}}
     end
-    addon.db.favorites={ [8]={label='集合',text='来门口'},[2]={label='骰子',text='/roll'},[7]={label='招手',text='/wave'} }
+    addon.db.favorites={ [1]=addon.db.favorites[1],[8]={label='集合',text='来门口'},[2]={label='骰子',text='/roll'},[7]={label='招手',text='/wave'} }
     assert(not saved(8).direct and not saved(7).direct and saved(2).action=='ROLL')
-    addon.ShowVoiceWheelGUI();click('常用项  3/5')
+    addon.ShowVoiceWheelGUI();click('常用项  3/4')
     assert(not check(8):GetChecked() and not check(7):GetChecked())
     assert(check(2):GetChecked() and not check(2).enabled)
     input(2,'改为普通文字');assert(not check(2):GetChecked() and check(2).enabled)
     for _,action in ipairs({'/random 20','/roll 1 10','/follow','/reload','/reloadui'}) do
         input(2,action);assert(check(2):GetChecked() and not check(2).enabled)
     end
-    input(2,'/roll');set(8,true);click('取消并返回');click('常用项  3/5');assert(not check(8):GetChecked())
+    input(2,'/roll');set(8,true);click('取消并返回');click('常用项  3/4');assert(not check(8):GetChecked())
     set(8,true);click('保存常用项');assert(saved(8).direct and not saved(7).direct and not saved(2).direct)
-    click('返回常规设置');click('常用项  3/5');assert(check(8):GetChecked() and not check(7):GetChecked())
-    clearRow(8);assert(not check(8):GetChecked());click('取消并返回');click('常用项  3/5')
+    click('返回常规设置');click('常用项  3/4');assert(check(8):GetChecked() and not check(7):GetChecked())
+    clearRow(8);assert(not check(8):GetChecked());click('取消并返回');click('常用项  3/4')
     assert(check(8):GetChecked());set(7,true);click('保存并预览常用页')
     choose(135);choose(45);choose(180);assert(#messages==0 and #commands==0 and rolls==0)
     addon.settingsWindow:Hide();r3=false;edit.focused=true;edit.kind='PARTY';edit.languageID=7
@@ -1689,7 +1694,7 @@ do
     addon.ShowVoiceWheelGUI();click('显示 / 隐藏轮盘预览');assert(label('聊天频道'))
     click('语言：跟随客户端')
     assert(addon.db.language=='enUS' and addon.locale=='enUS' and GamepadChatWheelDB.language=='enUS')
-    assert(button('Open wheel settings') and button('Favorites  0/5') and button('Default gold'))
+    assert(button('Open wheel settings') and button('Favorites  0/4') and button('Default gold'))
     for _,name in ipairs({'Chat Channels','Say','Party','Raid','Guild','Whisper','Trade','LFG','BigFoot\nWorld','Tap: edit'}) do
         assert(label(name),name)
     end
@@ -1705,7 +1710,7 @@ do
     addon.minimapButton.scripts.OnEnter(addon.minimapButton);assert(labels[2]:find('Click to toggle settings'))
     choose(-90);assert(label('Whispers') and label('Back') and not label('LB') and not label('RB'))
     stick(90);assert(label('Recent #1'));stick(0,0);choose(-90)
-    click('Favorites  0/5');assert(ChatCatFavoritesPane.shown and button('Back to General'))
+    click('Favorites  0/4');assert(ChatCatFavoritesPane.shown and button('Back to General'))
     local valid,why=addon.Favorites.Save({[8]={label='TooLong',text='message'}})
     assert(not valid and why=='Upper left: Names can have up to 5 characters.')
     ChatCatFavorite8Name:SetText('Party');ChatCatFavorite8Text:SetText('集合')
@@ -1713,7 +1718,7 @@ do
     assert(label('Tap: settings'));stick(135);assert(label('Append to draft') and label('集合'));stick(0,0)
     click('Back to General');click('Language: English')
     assert(addon.db.language=='zhCN' and label('常用页') and label('Party') and label('跟随'))
-    assert(addon.Favorites.List()[8].text=='集合' and button('常用项  1/5'))
+    assert(addon.Favorites.List()[8].text=='集合' and button('常用项  1/4'))
     GetLocale=function()return 'enUS' end
     channels={6,'General - Stormwind City',false,4,'Trade - City',false,8,'Looking For Group',false}
     addon.ShowWheel(nil,true);assert(label('聊天频道') and label('综合'))
@@ -2350,3 +2355,5 @@ end
 assert(loadfile('tests/locale.lua'))(addonName,widget)
 assert(loadfile('tests/friends.lua'))(addonName,widget,frames)
 assert(loadfile('tests/radial.lua'))(addonName,addon,methods,frames)
+assert(loadfile('tests/links.lua'))(addon,methods,frames,edit,choose,poll,page,click,widget,calls,
+    function() return binding or next(shoulders.bindings) end,button,stick,label,clearRow)

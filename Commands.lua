@@ -160,25 +160,46 @@ local function readSlot(slot)
     local row = type(db)=='table' and db[slot]
     if type(row) == 'table' then return describe(row) end
 end
-function Q.List()
-    local items, count = {}, 0
-    for _, spec in ipairs(Q.slots) do
-        local entry = readSlot(spec[1])
-        if entry then items[spec[1]], count = entry, count+1 end
-    end
-    return items, count
+function Q.PreviousTop()
+    if addon.db.chatLinksEnabled then return readSlot(1) end
 end
-function Q.Save(rows)
+function Q.List()
+    local items, count, capacity = {}, 0, 0
+    for _, spec in ipairs(Q.slots) do
+        local slot = spec[1]
+        if slot ~= 1 or not addon.db.chatLinksEnabled then
+            capacity = capacity+1
+            local entry = readSlot(slot)
+            if entry then items[slot], count = entry, count+1 end
+        end
+    end
+    return items, count, capacity
+end
+function Q.Save(rows, linksEnabled, movedTopTo)
+    local db = addon.db
+    if linksEnabled == nil then linksEnabled = db.chatLinksEnabled end
     local clean = {}
     for _, spec in ipairs(Q.slots) do
         local slot = spec[1]
-        if rows[slot] then
+        if slot == 1 and linksEnabled then
+            clean[1] = db.favorites[1]
+        elseif rows[slot] then
             local item, err = describe(rows[slot])
             if err then return false, L.SlotError:format(L[spec[2]],err) end
             if item then clean[slot] = { label=item.label, text=item.text, direct=item.direct } end
         end
     end
-    addon.db.favorites = clean
+    -- Only the explicit Restore action moves the hidden favorite. Merely
+    -- saving another row with identical content must not discard it.
+    local moved, old = clean[movedTopTo], Q.PreviousTop()
+    if linksEnabled and moved and old and moved.label==old.label and moved.text==old.text and moved.direct==old.direct then
+        clean[1] = nil
+    end
+    db.favorites = clean
+    if db.chatLinksEnabled ~= linksEnabled then
+        db.chatLinksEnabled = linksEnabled
+        if addon.Links then addon.Links.SyncEnabled() end
+    end
     if addon.RefreshFavorites then addon.RefreshFavorites() end
     return true
 end
@@ -290,6 +311,7 @@ local function sendDirect(box,item)
     return sendMessage(box,item.text)
 end
 function Q.Use(slot, visible, box)
+    if slot==1 and addon.db.chatLinksEnabled then return end
     if addon.preview or addon.db.diagnosticVisualOnly or addon.db.diagnosticNoCommands
         or (InCombatLockdown and InCombatLockdown()) or not box or not box:HasFocus()
         or addon.GetActiveEditBox()~=box or addon.Browse.Active() or addon.Browse.MenuOpen() then return end

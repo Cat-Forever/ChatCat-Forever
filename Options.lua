@@ -56,9 +56,43 @@ local function makeFavoriteSettings(root, general)
     pane:Hide()
     local rows = {}
     local status = Line(pane,'',26,-502,'GameFontHighlightSmall')
+    local recover, movedTopTo, confirmUntil
+    local links = at(CreateFrame('CheckButton',addonName..'EnableChatLinks',pane,'UICheckButtonTemplate'),pane,255,-155)
+    links:SetSize(28,28)
+    Line(pane,'EnableChatLinks',289,-162,'GameFontHighlight')
+    local function fill(row, item)
+        row.label:SetText(item and item.label or '')
+        row.text:SetText(item and item.text or '')
+        row.sync()
+        row.direct:SetChecked(row.forced or (item and item.direct) or false)
+        if row.text.SetCursorPosition then row.text:SetCursorPosition(0) end
+    end
     local function unfocus()
         for _, row in pairs(rows) do row.label:ClearFocus(); row.text:ClearFocus() end
     end
+    -- Keep all five rows alive while toggling, including unsaved text.
+    local function layout()
+        local enabled = not not links:GetChecked()
+        local y = -243
+        for _,spec in ipairs(Q.slots) do
+            local group = rows[spec[1]].group
+            local visible = spec[1] ~= 1 or not enabled
+            group:SetShown(visible)
+            if visible then
+                group:ClearAllPoints()
+                at(group,pane,0,y)
+                y = y - (enabled and 39 or 32)
+            end
+        end
+        recover:SetShown(enabled and not movedTopTo and Q.PreviousTop() ~= nil)
+    end
+    links:SetScript('OnClick',function()
+        unfocus()
+        layout()
+        confirmUntil = nil
+        local enabled = not not links:GetChecked()
+        status:SetText(enabled == addon.db.chatLinksEnabled and '' or (enabled and L.LinksOnPending or L.LinksOffPending))
+    end)
     local function close()
         pane:Hide()
         general:Show()
@@ -71,14 +105,17 @@ local function makeFavoriteSettings(root, general)
             values[slot] = {label=row.label:GetText(), text=row.text:GetText(),
                             direct=not row.forced and not not row.direct:GetChecked()}
         end
-        local ok, err = Q.Save(values)
+        local ok, err = Q.Save(values,not not links:GetChecked(),movedTopTo)
         if not ok then status:SetText('|cffff9678'..err..'|r'); return end
+        movedTopTo = nil
+        if links:GetChecked() then fill(rows[1],Q.PreviousTop()) end
+        layout()
         refreshControls()
         status:SetText('|cff9ed898'..L.Saved..'|r')
         if preview then addon.PreviewFavorites() end
     end
-    local function input(id,x,y,width,limit)
-        local f = at(CreateFrame('EditBox',addonName..'Favorite'..id,pane,'InputBoxTemplate'),pane,x,y)
+    local function input(parent,id,x,width,limit)
+        local f = at(CreateFrame('EditBox',addonName..'Favorite'..id,parent,'InputBoxTemplate'),parent,x,0)
         f:SetSize(width,27)
         f:SetAutoFocus(false)
         f:SetMaxLetters(limit)
@@ -93,18 +130,20 @@ local function makeFavoriteSettings(root, general)
     Line(pane,'Name',111,-222)
     Line(pane,'Content',228,-222)
     Line(pane,'DirectSend',468,-222)
-    for i,spec in ipairs(Q.slots) do
-        local y, slot = -245-(i-1)*39, spec[1]
-        local icon = pane:CreateTexture(nil,'ARTWORK')
+    for _,spec in ipairs(Q.slots) do
+        local slot = spec[1]
+        local group = CreateFrame('Frame',nil,pane)
+        group:SetSize(640,30)
+        local icon = group:CreateTexture(nil,'ARTWORK')
         icon:SetTexture(addon.art..'commands_favorite.tga')
         icon:SetSize(30,30)
-        at(icon,pane,18,y+2)
-        Line(pane,spec[2],51,y-7,'GameFontHighlightSmall')
-        local row = { label=input(slot..'Name',115,y,92,Q.nameLimit),
-                      text=input(slot..'Text',232,y,218,Q.byteLimit) }
+        at(icon,group,18,2)
+        Line(group,spec[2],51,-7,'GameFontHighlightSmall')
+        local row = { group=group, label=input(group,slot..'Name',115,92,Q.nameLimit),
+                      text=input(group,slot..'Text',232,218,Q.byteLimit) }
         rows[slot] = row
-        local direct = CreateFrame('CheckButton',addonName..'Favorite'..slot..'Direct',pane,'UICheckButtonTemplate')
-        row.direct = at(direct,pane,481,y+1)
+        local direct = CreateFrame('CheckButton',addonName..'Favorite'..slot..'Direct',group,'UICheckButtonTemplate')
+        row.direct = at(direct,group,481,1)
         direct:SetSize(29,29)
         -- A fixed action is always checked. Never carry that automatic check
         -- over to a normal phrase when the user replaces the command.
@@ -116,11 +155,40 @@ local function makeFavoriteSettings(root, general)
             direct:SetEnabled(not forced)
         end
         row.text:SetScript('OnTextChanged',row.sync)
-        Button(pane,548,y,64,'Clear',function()
+        Button(group,548,0,64,'Clear',function()
             row.label:SetText('');row.text:SetText('');row.sync();unfocus()
             status:SetText(L.EmptyOnSave)
         end)
     end
+    Line(pane,'LinksCredit',26,-409,'GameFontDisableSmall')
+    recover = Button(pane,328,-402,141,'RecoverTop',function()
+        local old = Q.PreviousTop()
+        if not old then return end
+        for _,spec in ipairs(Q.slots) do
+            local row = rows[spec[1]]
+            if spec[1]~=1 and row.label:GetText()=='' and row.text:GetText()=='' then
+                fill(row,old)
+                fill(rows[1],nil)
+                movedTopTo = spec[1]
+                recover:Hide()
+                status:SetText(L.RecoverDone)
+                return
+            end
+        end
+        status:SetText(L.RecoverFull)
+    end)
+    Button(pane,474,-402,140,'LinksClear',function()
+        if not addon.Links then status:SetText(L.LinksRestart); return end
+        local now = GetTime()
+        if not confirmUntil or now > confirmUntil or status:GetText() ~= L.LinksConfirm then
+            confirmUntil = now + 4
+            status:SetText(L.LinksConfirm)
+            return
+        end
+        confirmUntil = nil
+        addon.Links.ClearLinks()
+        status:SetText(L.LinksCleared)
+    end)
     Line(pane,'DirectHelp',26,-439,'GameFontHighlightSmall')
     Line(pane,'DraftHelp',26,-460,'GameFontHighlightSmall')
     Line(pane,'Example',26,-481,'GameFontDisableSmall')
@@ -130,14 +198,11 @@ local function makeFavoriteSettings(root, general)
     pane:SetScript('OnHide',unfocus)
     return function()
         local items = Q.List()
-        for slot, row in pairs(rows) do
-            local item = items[slot]
-            row.label:SetText(item and item.label or '')
-            row.text:SetText(item and item.text or '')
-            row.sync()
-            row.direct:SetChecked(row.forced or (item and item.direct) or false)
-            if row.text.SetCursorPosition then row.text:SetCursorPosition(0) end
-        end
+        links:SetChecked(addon.db.chatLinksEnabled)
+        if addon.db.chatLinksEnabled then items[1] = Q.PreviousTop() end
+        for slot, row in pairs(rows) do fill(row,items[slot]) end
+        movedTopTo, confirmUntil = nil, nil
+        layout()
         status:SetText('')
         general:Hide();pane:Show()
     end,close
@@ -239,8 +304,8 @@ local function makeGeneral(root)
     toggle(342,-157,'MatchNative','nativeLayout',false,addon.RefreshWheel)
     local quick = Button(page,342,-193,255,'',openFavorites)
     readback(function()
-        local _, count = addon.Favorites.List()
-        quick:SetText(L.FavoriteCount:format(count,#addon.Favorites.slots))
+        local _, count, capacity = addon.Favorites.List()
+        quick:SetText(L.FavoriteCount:format(count,capacity))
     end)
     range('scale','WheelSize',26,-250,60,160,5,true)
     range('opacity','WheelOpacity',26,-323,35,100,5,true)

@@ -1114,6 +1114,7 @@ do
         local manager = GamepadMode and GamepadMode.FrameControlsManager
         local active = manager and manager.isUIFocused and query(manager.GetActiveFrame, manager)
         return (InCombatLockdown and InCombatLockdown()) or addon.preview or B.Active()
+            or (addon.Links and addon.Links.IsOpen())
             or (active and active ~= parent) or (not active and friendsPanel and parent ~= friendsPanel)
             or (db and (db.diagnosticVisualOnly or db.diagnosticNoCommands))
             or B.MenuOpen() or (GameMenuFrame and GameMenuFrame:IsVisible())

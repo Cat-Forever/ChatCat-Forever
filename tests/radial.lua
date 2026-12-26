@@ -110,7 +110,7 @@ assert(footer.text=='短按设置 · 长按浏览')
 for i=1,8 do
     local a=90-(i-1)*45
     point(a)
-    if i>=4 and i<=6 then wedge(lit,a) else assert(#visible(lit)==0) end
+    if i==1 or (i>=4 and i<=6) then wedge(lit,a) else assert(#visible(lit)==0) end
 end
 app.ShowWheel(nil,true);assert(visible(ring)[1]==bg[1] and #visible(lit)==0 and #visible(101)==0)
 app.db.nativeLayout=false;app.RefreshWheel();near(bg[1].alpha,.7)

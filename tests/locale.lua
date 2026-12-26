@@ -20,6 +20,14 @@ end
 local saved={}
 local cn=loadClient('zhCN',saved)
 assert(saved.language=='AUTO' and cn.locale=='zhCN')
+assert(saved.chatLinksEnabled==true)
+local archived={label='Hi',text='Hello',direct=true}
+local upgrade={previousTopFavorite=archived}
+loadClient('zhCN',upgrade)
+assert(upgrade.chatLinksEnabled and upgrade.favorites[1]==archived and not upgrade.previousTopFavorite)
+upgrade.chatLinksEnabled=false
+loadClient('enUS',upgrade)
+assert(upgrade.chatLinksEnabled==false and upgrade.favorites[1]==archived and archived.direct)
 assert(loadClient('zhTW',saved).locale=='zhCN')
 assert(loadClient('enGB',saved).locale=='enUS')
 assert(loadClient('frFR',saved).locale=='enUS')

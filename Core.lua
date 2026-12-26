@@ -2,7 +2,7 @@
 -- so upgrading doesn't need to touch the user's WTF folder.
 local packageName, addon = ...
 local L = addon.L
-addon.VERSION = '1.0.0-zhCN.55'
+addon.VERSION = '1.0.0-zhCN.57'
 addon.art = 'Interface\\AddOns\\' .. packageName .. '\\Textures\\'
 local host = CreateFrame('Frame')
 local function preferences()
@@ -29,15 +29,20 @@ local function preferences()
     if not s.opacityMigratedV055 and math.abs(s.opacity - .88) < 1e-4 then s.opacity = .62 end
     s.customPositionUiparentV071, s.opacityMigratedV055 = true, true
     s.autoOpen, s.nativeLayout = s.autoOpen ~= false, s.nativeLayout ~= false
+    s.chatLinksEnabled = s.chatLinksEnabled ~= false
     s.minimapHidden, s.exclusiveR3 = s.minimapHidden == true, nil
+    -- A hidden top favorite now stays in its own slot. Restore the copy
+    -- archived by .56 without activating it while Chat Links is enabled.
+    if type(s.favorites) ~= 'table' then s.favorites = {} end
+    local favorites = s.favorites
+    if not favorites[1] and type(s.previousTopFavorite) == 'table' then
+        favorites[1], s.previousTopFavorite = s.previousTopFavorite, nil
+    end
     -- Move .51–.53 favorites straight up with their direct-send flags.
     -- Older saves already use the top diagonals; never overwrite them.
-    local favorites = s.favorites
-    if type(favorites) == 'table' then
-        for old, new in pairs({[6]=8, [5]=1, [4]=2}) do
-            if favorites[old] and not favorites[new] then
-                favorites[new], favorites[old] = favorites[old], nil
-            end
+    for old, new in pairs({[6]=8, [5]=1, [4]=2}) do
+        if favorites[old] and not favorites[new] then
+            favorites[new], favorites[old] = favorites[old], nil
         end
     end
     return s
@@ -91,6 +96,7 @@ end
 local delay = 0
 local function tick(_, seconds)
     if addon.preview then return end
+    if addon.Links and addon.Links.IsOpen() then return end
     if not addon.db.autoOpen or (InCombatLockdown and InCombatLockdown()) then
         if addon.wheel:IsShown() then addon.HideWheel() end
         return
@@ -118,6 +124,7 @@ host:SetScript('OnEvent', function(frame, _, name)
     addon.db = preferences()
     addon.SetLanguage(addon.db.language)
     addon.Whispers.Listen()
+    if addon.Links then addon.Links.Listen() end
     addon.InitializeWheel()
     host:SetScript('OnUpdate', tick)
     addon.InitializeMinimap()
