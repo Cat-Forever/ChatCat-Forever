@@ -2,7 +2,7 @@
 -- identities, command IDs or keys for user-authored favorites.
 local _, addon = ...
 local strings = {
-    -- Wheel and editor
+    -- Wheel and chat controls
     Channels = {"聊天频道", "Chat Channels"},
     Favorites = {"常用页", "Favorites"},
     Whispers = {"密语", "Whispers"},
@@ -25,8 +25,13 @@ local strings = {
     ChooseContact = {"选择联系人\n回中确认 · 向下返回", "Choose a contact\nCenter to select\nDown to go back"},
     Delete = {"删除", "Delete"},
     ClearDraft = {"清空", "Clear"},
-    SettingsHint = {"短按设置 · 长按浏览", "Tap: settings · Hold: browse"},
-    EditHint = {"短按编辑 · 长按浏览", "Tap: edit · Hold: browse"},
+    SettingsHint = {"设置", "Settings"},
+    BrowseHint = {"浏览", "Browse"},
+    ExitBrowse = {"退出浏览", "Exit browse"},
+    Latest = {"回到最新", "Latest"},
+    Target = {"附近目标", "Nearby target"},
+    TargetUnavailable = {"请选中一条可识别角色的发言", "Select a message from an identifiable character."},
+    ShortcutFailed = {"无法临时绑定聊天快捷键", "Can't temporarily bind chat shortcuts."},
     WhisperUnavailable = {"无法切换密语，请检查好友状态", "Can't start a whisper. Check your friend's status."},
     BrowseUnavailable = {"当前窗口无法浏览消息", "Can't browse this chat window."},
     WhisperFailed = {"切换密语失败", "Couldn't start a whisper."},
@@ -295,7 +300,7 @@ local strings = {
     RestoreMinimap = {"恢复小地图图标", "Reset minimap icon"},
     Preview = {"显示 / 隐藏轮盘预览", "Toggle wheel preview"},
     CenterSettings = {"将设置窗口移回中央", "Center settings window"},
-    Controls = {"右摇杆回中确认，LB / RB 翻页。短按 R3 编辑草稿或打开常用项设置，长按浏览。", "Center to select. LB / RB: switch pages. R3: edit or set up favorites. Hold R3 to browse."},
+    Controls = {"右摇杆回中确认，LB / RB 翻页。十字键上删除、下清空，常用页左键设置。短按 R3 进入或退出浏览。", "Center to select. LB / RB: pages. D-pad up: delete, down: clear, left on Favorites: settings. Tap R3 to enter or exit browse."},
     SettingsDescription = {"调整聊天轮盘、常用项和小地图入口。", "Configure the chat wheel, favorites and minimap icon."},
     OpenSettings = {"打开轮盘设置", "Open wheel settings"},
     ResetSettings = {"重置设置窗口位置", "Reset settings position"},

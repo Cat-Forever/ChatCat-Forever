@@ -18,7 +18,9 @@ end
 function ns.AtlasExists(atlas)
   return type(atlas)=='string' and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) ~= nil
 end
+local fixedLabels = {PADRSTICK='R3', PADDUP='↑', PADDDOWN='↓', PADDLEFT='←', PADDRIGHT='→'}
 function ns.KeyLabel(key)
+  if fixedLabels[key] then return fixedLabels[key] end
   if key=='DPAD_UPDOWN' then return '↑↓' end
   if key=='DPAD_LEFTRIGHT' then return '←→' end
   if key=='RSTICK_UPDOWN' then return 'RS ↑↓' end

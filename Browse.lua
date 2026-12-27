@@ -477,8 +477,8 @@ local function gameFor(target, friendIndex)
     if found and sameFriend() and guid ~= query(UnitGUID,"player") then return found, nil, guid end
 end
 
--- These three actions are synchronous, from one fresh D-pad press. Resolve
--- the highlighted person and check permissions before giving up chat focus.
+-- Resolve the speaker again on each physical button press. Check
+-- permissions before giving up chat focus or preparing a secure action.
 local function actionTarget(v)
     if not v then return end
     v.direction = nil
@@ -508,6 +508,21 @@ end
 local function leaveChat(v)
     if view ~= v or not v.edit:HasFocus() or chatFor(v.edit) ~= v.frame then return false end
     return addon.LeaveChat(v.edit)
+end
+
+-- Only the hardware Y click can run this exact-target action. Use the
+-- validated native name (including the Forever surname), never the label,
+-- a BattleTag, or text that could introduce macro options or another line.
+function B.TargetMacro()
+    local v = view
+    if not v or not v.speaker then addon.Notify(L.TargetUnavailable); return end
+    local target = actionTarget(v)
+    if not target then return end
+    if target.uid or not target.name:match("^[%a\128-\255 '%-]+$") then
+        feedback(v, L.TargetUnavailable)
+        return
+    end
+    return (SLASH_TARGET_EXACT1 or "/targetexact") .. " " .. target.name
 end
 
 function B.Block()
@@ -867,7 +882,7 @@ local function refreshSelection(v, move)
         if v.width then mark(v, nil, leadingBounds(v, frame)) else marker:Hide() end
         return
     end
-    -- R3 explicitly returns to live chat. If a line aged out, do not
+    -- X explicitly returns to live chat. If a line aged out, do not
     -- substitute another speaker until the player deliberately navigates.
     local rank
     if move == 0 then rank, offset = 1, 0
@@ -959,7 +974,7 @@ local function refreshSelection(v, move)
     end
 end
 
--- All selection paths (including AddMessage, held-stick repeats and R3)
+-- All selection paths (including AddMessage, held-stick repeats and X)
 -- must reconcile the input owner, even on an empty or dirty viewport.
 local function refresh(v, move)
     refreshSelection(v, move)
@@ -1092,6 +1107,11 @@ do
         -- Reverse uses the Switch layout: X above, Y to the left.
         if style == "Reverse" then return top, left end
         return left, top
+    end
+    function B.FaceKeys()
+        local style = inputStyle()
+        local x, y = faceKeys(style)
+        return x, y, style
     end
     local function faceActions(style, primary, secondary)
         local x, y = faceKeys(style)

@@ -1,14 +1,14 @@
--- ChatCat | Three wheel pages sharing one dial, edit centre and input session.
+-- ChatCat | Three wheel pages sharing one dial and input session.
 local addonName, addon = ...
 local L = addon.L
 local root, Browse = addon.art, addon.Browse
-local wheel, background, header, footer, footerBackground, editHub, centerHint
+local wheel, background, header, footer, footerBackground, centerHint
 local slots, indicators, pageKeys = {}, {}, {}
-local activeEditBox, selected, editChoice, editMode, currentPage, renderedPage
+local activeEditBox, selected, currentPage, renderedPage
 local stickCentered, stickArmed = true, false
-local r3Gesture, r3Started, r3Held, r3Elapsed = nil, nil, 0, 0
+local r3Gesture, r3Elapsed = nil, 0
 local r3WaitForRelease, r3Resolved, r3Index = true, false, nil
-local R3_HOLD, R3_POLL_INTERVAL = .4, .045
+local R3_POLL_INTERVAL = .045
 local R3_KEY = GAMEPAD_STICK_RIGHT_PRESS or 'PADRSTICK'
 local sin, cos, rad = math.sin, math.cos, math.rad
 local LB, RB = 'PADLSHOULDER', 'PADRSHOULDER'
@@ -84,7 +84,7 @@ local function BuildWhisperPage()
     return page[1] and 1 or nil
 end
 local function RefreshCenterHint()
-    if currentPage=='COMMANDS' and not editMode then
+    if currentPage=='COMMANDS' then
         local entry = pages.COMMANDS[selected]
         local hint
         if entry and entry.favorite then hint = addon.Favorites.Hint(entry.favorite)
@@ -94,7 +94,7 @@ local function RefreshCenterHint()
         if hint then centerHint:SetText(hint) end
         return
     end
-    local show = currentPage=='WHISPERS' and not editMode
+    local show = currentPage=='WHISPERS'
     centerHint:SetShown(show)
     if not show then return end
     local item = pages.WHISPERS[selected]
@@ -141,77 +141,6 @@ local function NativeLayer(t, atlas, angle)
     t:SetAtlas(atlas, true)
     t:SetPoint("CENTER", background, "CENTER", overlayRadius*cos(angle), overlayRadius*sin(angle))
     t:SetRotation(angle + math.pi/2) -- Blizzard's unrotated wedge faces down.
-end
-
--- A strip's outer edge is straight. Where a ray changes from hitting the
--- bottom of an overlay atlas to hitting its side, include the actual corner:
--- otherwise the chord between those two hits cuts off a triangle of artwork.
-local function SectorCuts(steps, info)
-    local cuts = {}
-    for i=0,steps do cuts[#cuts+1] = 22.5 - i*45/steps end
-    if info then
-        local angle = math.deg(math.atan2((info.width-1)/2, overlayRadius + (info.height-1)/2))
-        if angle > 0 and angle < 22.5 then
-            cuts[#cuts+1] = angle
-            cuts[#cuts+1] = -angle
-        end
-    end
-    table.sort(cuts, function(a,b) return a > b end)
-    for i=#cuts,2,-1 do
-        if cuts[i-1]-cuts[i] < 1e-6 then table.remove(cuts, i) end
-    end
-    return cuts
-end
-
--- Only the editor needs a mesh: stretch a native 45-degree sector to a half circle.
-local function RadialStrip(level, info, arc, first, last, overlay)
-    local w, h = info.width, info.height
-    local offset = overlay and overlayRadius or 0
-    local size = math.max(w, h + 2*offset) * arc.scale
-    local t = DialLayer(level, size, arc.owner)
-    t:SetPoint("CENTER", arc.anchor, "CENTER", 0, 0)
-    local file = info.file and info.file ~= 0 and info.file or info.filename
-    if not file or t:SetTexture(file) == false then error("Missing radial atlas texture") end
-    local uv = {}
-    local function edge(index, angle, cornerX)
-        local a = rad((overlay and -90 or arc.source) + angle)
-        local b = rad(arc.target + angle*arc.span/45)
-        local sx, sy = cos(a), sin(a)
-        local dx, dy = cos(b), sin(b)
-        local inner, outer = 0, (math.min(w,h)-1)/2
-        if offset > 0 then
-            -- Selected art is centred 150 units below the origin.
-            -- Stay half a texel inside its atlas.
-            inner = math.max(0, (offset - (h-1)/2) / -sy)
-            outer = math.min((offset + (h-1)/2) / -sy, (w-1)/2 / math.max(math.abs(sx), 1e-6))
-            if inner >= outer then error("Invalid radial overlay bounds") end
-        end
-        local function vertex(i, r, cornerY)
-            local u, v = .5 + r*sx/w, .5 - (offset + r*sy)/h
-            uv[2*i-1] = info.leftTexCoord + (info.rightTexCoord-info.leftTexCoord)*u
-            uv[2*i] = info.topTexCoord + (info.bottomTexCoord-info.topTexCoord)*v
-            t:SetVertexOffset(i, r*arc.scale*dx - cornerX, r*arc.scale*dy - cornerY)
-        end
-        vertex(index, outer, size/2)
-        vertex(index+1, inner, -size/2)
-    end
-    -- WoW vertex order: upper left, lower left, upper right, lower right.
-    edge(1, first, -size/2)
-    edge(3, last, size/2)
-    t:SetTexCoord(unpack(uv))
-    return t
-end
-
-local function BuildSector(arc, faces, ring, light, baseCuts, overlayCuts)
-    for j=1,#baseCuts-1 do
-        faces[#faces+1] = RadialStrip(-5, ring, arc, baseCuts[j], baseCuts[j+1], false)
-    end
-    local parts = {}
-    for j=1,#overlayCuts-1 do
-        local first, last = overlayCuts[j], overlayCuts[j+1]
-        parts[j] = {light=RadialStrip(-4, light, arc, first, last, true)}
-    end
-    return parts
 end
 
 -- All three pages use the same unmodified native ring and eight overlays.
@@ -300,99 +229,18 @@ local function selectionPaint()
     return unpack(paints[idx] or paints[1])
 end
 
--- The editor is a small two-way wheel, not a second input session. Widen
--- the north and south sectors to meet at the horizontal diameter. Keep the
--- text at normal UI scale and leave the original R3 gesture code alone.
-local function NativeEditor(disc)
-    if not background.SetVertexOffset then return end
-    local ring = C_Texture.GetAtlasInfo(ringName)
-    local light = C_Texture.GetAtlasInfo(lightName)
-    if not ring or not light or math.min(ring.width, ring.height) <= 1 then return end
-    local scale = 154 / math.min(ring.width, ring.height)
-    local faces, baseCuts, overlayCuts = {}, SectorCuts(16), SectorCuts(16, light)
-    local function half(angle)
-        local arc = {owner=disc, anchor=disc, source=angle, target=angle, span=180, scale=scale}
-        return BuildSector(arc, faces, ring, light, baseCuts, overlayCuts)
-    end
-    local upper, lower = half(90), half(-90)
-    for _,t in ipairs(faces) do t:Show() end
-    return upper, lower, overlayRadius*scale
-end
-
-local function makeEditor()
-    local disc = CreateFrame('Frame',nil,wheel)
-    disc:Hide()
-    disc:SetSize(160,160)
-    disc:SetPoint('CENTER',background,'CENTER',0,0)
-    disc:EnableMouse(false)
-    local function insert(file, layer)
-        local t = disc:CreateTexture(nil, layer)
-        t:SetTexture(root .. 'edit_' .. file .. '.tga')
-        t:SetSnapToPixelGrid(false)
-        t:SetTexelSnappingBias(0)
-        t:SetAllPoints(disc)
-        return t
-    end
-    local function caption(text, y, style)
-        local f = Text(style or 'GameFontNormalLarge', 110, 21, disc)
-        f:SetPoint('CENTER',disc,'CENTER',0,y)
-        f:SetText(text)
-        return f
-    end
-    local ok, upper, lower, radius = pcall(NativeEditor, disc)
-    if ok and upper then
-        disc.deleteGlow, disc.clearGlow = upper, lower
-        disc.deleteLabel = caption('', radius, 'GameFontNormal')
-        disc.clearLabel = caption('', -radius, 'GameFontNormal')
-    else
-        -- Clients without the native mesh API retain a complete fallback.
-        disc.plate = insert('plate','BACKGROUND')
-        disc.deleteGlow = {{light=insert('erase','ARTWORK')}}
-        disc.clearGlow = {{light=insert('clear','ARTWORK')}}
-        disc.deleteLabel = caption('',36)
-        disc.clearLabel = caption('',-36)
-    end
-    if InputIconTextureMixin and InputDeviceIconSetManager then
-        local icon = CreateFrame('Frame',nil,disc,'InputIconTextureFrameTemplate')
-        icon:SetSize(20,20)
-        icon:SetPoint('CENTER',disc,'CENTER',0,0)
-        icon:SetInputKey(R3_KEY)
-    else
-        caption('R3',0,'GameFontNormalSmall')
-    end
-    return disc
-end
-local function RefreshPageKeys()
-    local show = not editMode and currentPage ~= 'WHISPERS'
-    for _, key in ipairs(pageKeys) do key:SetShown(show) end
-end
-local function RefreshEditHUD()
-    local function highlight(parts, text, action)
-        local lit = editMode and editChoice == action
-        for _,part in ipairs(parts) do
-            if lit then part.light:SetVertexColor(selectionPaint()) end
-            part.light:SetShown(not not lit)
-        end
-        if lit then text:SetTextColor(1,1,1) else text:SetTextColor(NORMAL_FONT_COLOR:GetRGB()) end
-    end
-    highlight(editHub.deleteGlow, editHub.deleteLabel, 'CHAR')
-    highlight(editHub.clearGlow, editHub.clearLabel, 'CLEAR')
-    editHub:SetShown(not not editMode)
-    footer:SetShown(not editMode)
-    footerBackground:SetShown(not editMode)
-    RefreshPageKeys()
-end
 local pageDot = 'gamepad-radialgamemenu-cursorbg-'
 local function repaintPage()
     local prefs = addon.db
     if currentPage == 'COMMANDS' then loadFavorites() end
     background:SetAlpha(prefs.nativeLayout and 1 or prefs.opacity)
     header:SetText(L[titles[currentPage]])
-    editHub.deleteLabel:SetText((editHub.plate and '↑ ' or '')..L.Delete)
-    editHub.clearLabel:SetText((editHub.plate and '↓ ' or '')..L.ClearDraft)
-    RefreshPageKeys()
-    local hint = currentPage == 'COMMANDS' and L.SettingsHint or L.EditHint
+    for _, key in ipairs(pageKeys) do key:SetShown(currentPage ~= 'WHISPERS') end
+    local glyph = addon.Links.KeyGlyph
+    local hint = L.BrowseHint..'    '..glyph('PADDUP')..' '..L.Delete..'    '..glyph('PADDDOWN')..' '..L.ClearDraft
+    if currentPage == 'COMMANDS' then hint = hint..'    '..glyph('PADDLEFT')..' '..L.SettingsHint end
     if footer.SetPromptText then footer:SetPromptText(hint) else footer:SetText('R3 '..hint) end
+    footerBackground:SetWidth(math.max(footerBackground.baseWidth, footer:GetWidth() + 40))
     for i, marker in ipairs(indicators) do
         local active = i == (currentPage=='CHANNELS' and 1 or 2)
         marker:SetAtlas(pageDot .. (active and 'neutral' or 'inactive'))
@@ -414,14 +262,16 @@ local function RefreshVisuals()
     if currentPage ~= renderedPage then repaintPage() end
     RefreshCenterHint()
     for i,cell in ipairs(slots) do
-        local enabled = not editMode and i == selected and pages[currentPage][i] ~= nil
+        local enabled = i == selected and pages[currentPage][i] ~= nil
         if enabled then cell.light:SetVertexColor(selectionPaint()) end
         cell.light:SetShown(enabled)
     end
 end
 local function canCommit()
+    local chat = activeEditBox and activeEditBox.chatFrame
     return not addon.preview and not addon.db.diagnosticVisualOnly and activeEditBox
         and activeEditBox:HasFocus() and not Browse.MenuOpen() and not (InCombatLockdown and InCombatLockdown())
+        and not (chat and chat.IsGamepadMenuOpen and chat:IsGamepadMenuOpen())
 end
 local function setContact(index)
     local entry = pages.WHISPERS[index]
@@ -432,6 +282,7 @@ local function setContact(index)
     end
     selected = ConfirmedSlot()
 end
+local SyncShortcuts
 local function SwitchPage(page)
     currentPage, renderedPage, whisperKey = page, nil, nil
     selected, needsContacts = nil, false
@@ -442,6 +293,7 @@ local function SwitchPage(page)
         if recent and W.LatestReady() then setContact(recent) end
     end
     RefreshVisuals()
+    if wheel:IsShown() and not addon.preview then SyncShortcuts() end
 end
 function addon.RefreshFavorites()
     if currentPage ~= 'COMMANDS' or not wheel:IsShown() then return end
@@ -457,15 +309,20 @@ function addon.RefreshWhisperPage()
     renderedPage, selected = nil, ConfirmedSlot()
     RefreshVisuals()
 end
-local function ToggleEditMode()
-    if not canCommit() then return end
-    editMode, editChoice, stickArmed = not editMode, nil, false
-    selected = (not editMode) and ConfirmedSlot() or nil
-    RefreshEditHUD()
-    RefreshVisuals()
+-- Only temporary overrides. Each owner can be released independently by
+-- its secure combat driver, even if the wheel has already been hidden.
+local function CreateGuard(name, secureAction)
+    local template = secureAction and "SecureActionButtonTemplate,SecureHandlerStateTemplate" or "SecureHandlerStateTemplate"
+    local guard = CreateFrame("Button", name, UIParent, template)
+    guard:EnableMouse(false)
+    guard:RegisterForClicks("AnyDown", "AnyUp")
+    guard:SetAttribute("_onstate-combat", [[
+        if newstate == "combat" then self:ClearBindings() end
+    ]])
+    RegisterStateDriver(guard, "combat", "[combat] combat; idle")
+    return guard
 end
 
--- ChatCat's existing browse, R3 and native shoulder binding controllers.
 local function ButtonIndex(gp, key)
     local ok, index = pcall(gp.ButtonBindingToIndex, key)
     if ok and type(index) == "number" and index >= 0 then return index end
@@ -511,6 +368,20 @@ local function ResetTabs()
     ReleaseTabs()
 end
 
+local function DockTarget(box)
+    if not box or not box.HasFocus or not box:HasFocus() then return end
+    local chat = box.chatFrame
+    local dock = chat and chat.isDocked and chat.dock
+    if not dock or dock ~= GENERAL_CHAT_DOCK or not dock.selected or addon.db.diagnosticVisualOnly
+        or not chat.HasGamepadFocus or not chat:HasGamepadFocus() then return end
+    return box, dock
+end
+
+local function ChatDock()
+    local _, dock = DockTarget(activeEditBox)
+    return dock
+end
+
 -- Leave layout, visibility and native bindings alone. The scroll glyph is
 -- shared with other panels: only mask it while it belongs to this chat.
 local masked = {}
@@ -541,11 +412,161 @@ local function StopBrowsing()
     stickArmed = false
     Browse.Stop()
     wheel:SetAlpha(1)
+    if wheel:IsShown() and canCommit() then
+        local dock = ChatDock()
+        SyncChatHints(dock and dock.selected or activeEditBox.chatFrame, dock)
+    end
+    SyncShortcuts()
 end
 
 local function BrowseFailed()
     StopBrowsing()
     if UIErrorsFrame then UIErrorsFrame:AddMessage(L.WheelPrefix .. L.BrowseUnavailable, 1, .72, .35) end
+end
+
+local function CancelSelection()
+    stickArmed, selected = false, ConfirmedSlot()
+    if needsContacts then addon.RefreshWhisperPage() else RefreshVisuals() end
+end
+local function updateDraft(clear)
+    local box = activeEditBox
+    if not (box.GetText and box.SetText) then return end
+    local draft = box:GetText()
+    if (issecretvalue and issecretvalue(draft)) or type(draft) ~= 'string' or draft == '' then return end
+    -- Remove one UTF-8 code point at the tail, never a single byte of a Han character.
+    local text = clear and '' or draft:gsub('[%z\1-\127\194-\244][\128-\191]*$', '')
+    box:SetText(text)
+    if box.SetCursorPosition then box:SetCursorPosition(#text) end
+end
+
+-- The native footer owns A/Send and B/Back. Replace only its visuals,
+-- not its binding group or SmartNavigation's edit-box focus.
+local browseFooter, legend, legendAlpha
+local function HideBrowseFooter()
+    if browseFooter then browseFooter:Hide() end
+    if legend and legend:GetAlpha() == 0 then legend:SetAlpha(legendAlpha) end
+    legend, legendAlpha = nil, nil
+end
+local function ShowBrowseFooter(x, y, style)
+    local chat = Browse.Frame()
+    local native = chat.footer and chat.footer.inputLegend
+    if not browseFooter then
+        browseFooter = addon.Links.CreatePromptBar(UIParent)
+        browseFooter:SetFrameStrata('FULLSCREEN_DIALOG')
+        browseFooter:SetClampedToScreen(true)
+        browseFooter:EnableMouse(false)
+    end
+    local bar = browseFooter
+    if bar:IsShown() and bar.chat == chat and legend == native
+        and bar.locale == addon.locale and bar.style == style then return end
+    HideBrowseFooter()
+    bar.chat, bar.locale, bar.style = chat, addon.locale, style
+    bar:SetPrompts({{x, L.Latest}, {y, L.Target}, {R3_KEY, L.ExitBrowse}})
+    bar:ClearAllPoints()
+    bar:SetPoint('TOPLEFT', native or activeEditBox, native and 'TOPLEFT' or 'BOTTOMLEFT', 0, 0)
+    if native then
+        legend, legendAlpha = native, native:GetAlpha()
+        native:SetAlpha(0)
+    end
+    bar:Show()
+end
+
+-- Wheel shortcuts and browse face keys are mutually exclusive. Keep them
+-- separate from the four player actions, which depend on the selected row.
+local shortcutName = addonName .. 'Shortcuts'
+local shortcutGuard, shortcutKeys, shortcutFailed, shortcutGroup
+local shortcutHeld = {}
+local draftKeys = {MiddleButton='PADDUP', Button4='PADDDOWN'}
+local favoriteKeys = {MiddleButton='PADDUP', Button4='PADDDOWN', Button5='PADDLEFT'}
+local function ReleaseShortcuts()
+    HideBrowseFooter()
+    shortcutHeld = {}
+    if not shortcutKeys then return true end
+    if InCombatLockdown and InCombatLockdown() then return false end
+    local ok, result = pcall(ClearOverrideBindings, shortcutGuard)
+    if not ok or result == false then return false end
+    shortcutKeys, shortcutGroup = nil, nil
+    return true
+end
+local function ShortcutClick(self, button, down)
+    if not down then shortcutHeld[button] = nil; return end
+    if not shortcutKeys or not shortcutKeys[button] or shortcutHeld[button] then return end
+    local busy = next(shortcutHeld) or next(padHeld)
+    shortcutHeld[button] = true
+    if busy or r3Gesture or r3WaitForRelease or not wheel:IsShown() or not canCommit() then return end
+    stickArmed = false
+    if Browse.Active() then
+        if button == 'RightButton' then
+            if not pcall(Browse.Latest) then BrowseFailed() end
+        elseif button == 'LeftButton' then
+            -- Let SecureActionButtonTemplate handle the actual Y click.
+            local text = Browse.TargetMacro()
+            self:SetAttribute('macrotext1', text)
+        end
+    elseif button == 'Button5' and currentPage == 'COMMANDS' then
+        if addon.LeaveChat(activeEditBox) then addon.OpenFavoriteSettings() end
+    elseif button == 'MiddleButton' or button == 'Button4' then
+        CancelSelection()
+        updateDraft(button == 'Button4')
+    end
+end
+local function BindShortcuts(keys)
+    if not shortcutGuard then
+        local guard = CreateGuard(shortcutName, true)
+        guard:SetAttribute('type1', 'macro')
+        guard:SetAttribute('useOnKeyDown', true)
+        guard:SetScript('PreClick', ShortcutClick)
+        guard:SetScript('PostClick', function(self, button)
+            if button == 'LeftButton' and not InCombatLockdown() then self:SetAttribute('macrotext1', nil) end
+        end)
+        shortcutGuard = guard
+    end
+    shortcutKeys = keys -- include partially installed overrides in cleanup
+    for button, key in pairs(keys) do
+        if SetOverrideBindingClick(shortcutGuard, true, key, shortcutName, button) == false then return false end
+    end
+    return true
+end
+function SyncShortcuts(buttons)
+    if not wheel:IsShown() or r3WaitForRelease or not canCommit() or (shortcutFailed and not Browse.Active()) then
+        if shortcutKeys then ReleaseShortcuts() end
+        return
+    end
+    if not RegisterStateDriver or not SetOverrideBindingClick or not ClearOverrideBindings then return end
+    local x, y, style, group
+    local keys = currentPage == 'COMMANDS' and favoriteKeys or draftKeys
+    if Browse.Active() then
+        x, y, style = Browse.FaceKeys()
+        -- SmartNavigation can rebuild the native binding group after the
+        -- tab handoff. Its new priority clicks supersede ours on both keys.
+        local native = Browse.Frame().footer
+        group = native and native.bindings
+        if shortcutKeys and shortcutKeys.RightButton == x and shortcutGroup == group then
+            ShowBrowseFooter(x, y, style)
+            return
+        end
+        keys = {RightButton=x, LeftButton=y}
+    end
+    if keys == shortcutKeys or not ReleaseShortcuts() then return end
+    -- A held direction must never turn into an edit after leaving browse.
+    local gp = _G.C_GamePad
+    buttons = buttons or ReadButtons(gp)
+    if not buttons then return end
+    local base = buttons[0] ~= nil and 0 or 1
+    for _, key in pairs(keys) do
+        local index = ButtonIndex(gp, key)
+        if index and buttons[index + base] then return end
+    end
+    local ok, installed = pcall(BindShortcuts, keys)
+    if not ok or not installed then
+        ReleaseShortcuts()
+        -- Don't leave a live browse session with X/Y still opening native menus.
+        if x then StopBrowsing() else shortcutFailed = true end
+        addon.Notify(L.ShortcutFailed)
+    elseif x then
+        shortcutGroup = group
+        ShowBrowseFooter(x, y, style)
+    end
 end
 
 -- The button strings are identifiers for gamepad override clicks, not
@@ -564,7 +585,7 @@ local function PadClick(_, button, down)
     if padHeld[button] then return end
     local busy = next(padHeld) ~= nil
     padHeld[button] = true
-    if busy or r3Gesture or r3WaitForRelease or (InCombatLockdown and InCombatLockdown()) then return end
+    if busy or next(shortcutHeld) or r3Gesture or r3WaitForRelease or (InCombatLockdown and InCombatLockdown()) then return end
     stickArmed = false
     local ok, applied = pcall(action.run)
     if not ok then
@@ -576,21 +597,13 @@ local function PadClick(_, button, down)
     end
 end
 
-local function CreatePadGuard()
-    local guard = CreateFrame("Button", padName, UIParent, "SecureHandlerStateTemplate")
-    guard:EnableMouse(false)
-    guard:RegisterForClicks("AnyDown", "AnyUp")
-    guard:SetScript("OnClick", PadClick)
-    guard:SetAttribute("_onstate-combat", [[
-        if newstate == "combat" then self:ClearBindings() end
-    ]])
-    RegisterStateDriver(guard, "combat", "[combat] combat; idle")
-    return guard
-end
 local function ReservePad()
     if (InCombatLockdown and InCombatLockdown()) or not SetOverrideBindingClick
         or not ClearOverrideBindings or not RegisterStateDriver then return false end
-    if not padGuard then padGuard = CreatePadGuard() end
+    if not padGuard then
+        padGuard = CreateGuard(padName)
+        padGuard:SetScript("OnClick", PadClick)
+    end
     -- Mark ownership before the first call so partial failures unwind too.
     padBound = true
     for button, action in pairs(padActions) do
@@ -628,71 +641,39 @@ local function OpenBrowse()
 end
 local function StartBrowsing()
     if addon.db.diagnosticVisualOnly then return end
-    if not OpenBrowse() then return end
+    if not ReleaseShortcuts() or not OpenBrowse() then return end
     ReleaseTabs()
     SyncChatHints()
-    editMode, editChoice, stickArmed = false, nil, false
-    selected = ConfirmedSlot()
     wheel:SetAlpha(0)
-    RefreshVisuals()
-    RefreshEditHUD()
+    SyncShortcuts()
 end
 
--- Remember where the press began. A hold changes modes only once, and its
--- release must not trigger the short action of the newly visible mode.
-local function BeginR3()
-    r3Started, r3Held, stickArmed = GetTime and GetTime(), 0, false
-    if Browse.Active() then
-        r3Gesture = 'browse'
+-- The override catches taps between mapped-state samples. Both sources
+-- share one press, so a repeat or a second release cannot toggle twice.
+local function R3Edge(down)
+    if r3WaitForRelease then return end
+    if down then
+        if r3Gesture or not canCommit() then return end
+        stickArmed = false
+        r3Gesture = Browse.Active() and 'browse' or 'wheel'
+        if r3Gesture == 'wheel' then CancelSelection() end
         return
     end
-    r3Gesture, editChoice = 'wheel', nil
-    selected = not editMode and ConfirmedSlot() or nil
-    if needsContacts then addon.RefreshWhisperPage() else RefreshVisuals() end
-    RefreshEditHUD()
+    local from = r3Gesture
+    r3Gesture = nil
+    if not from or not canCommit() then return end
+    if from == 'browse' and Browse.Active() then StopBrowsing()
+    elseif from == 'wheel' and not Browse.Active() then StartBrowsing() end
 end
 
-local function ResolveR3(pressed, dt)
-    if not r3Gesture or r3Gesture == 'consumed' then return end
-    -- Include the release sample even when the threshold falls between polls.
-    r3Held = r3Started and GetTime() - r3Started or r3Held + dt
-    local held = r3Held + .00001 >= R3_HOLD
-    if pressed and not held then return end
-    local browsing = r3Gesture == 'browse'
-    r3Gesture = 'consumed'
-    if browsing ~= Browse.Active() then return end
-    if held then
-        if browsing then StopBrowsing() else StartBrowsing() end
-    elseif browsing then
-        if not pcall(Browse.Latest) then BrowseFailed() end
-    elseif currentPage == 'COMMANDS' then
-        if canCommit() and addon.LeaveChat(activeEditBox) then addon.OpenFavoriteSettings() end
-    else
-        ToggleEditMode()
-    end
-end
-
--- R3 is normally also a ping. Capture just its unmodified binding while the
--- native chat edit box is focused. Outside browse the guard remains inert.
--- Capture browse taps shorter than a poll. The poll also handles controllers
--- that only report mapped state, and rearms R3 once it observes release.
--- Keep the secure owner separate so the wheel itself can hide in combat.
+-- R3 normally pings. Only capture it after observing a release in chat.
 local r3Guard, r3Bound
 local guardName = addonName .. "R3Guard"
 local function CreateR3Guard()
-    local guard = CreateFrame("Button", guardName, UIParent, "SecureHandlerStateTemplate")
-    guard:EnableMouse(false)
-    guard:RegisterForClicks("AnyDown", "AnyUp")
-    guard:SetScript("OnClick", function(self, button, down)
-        if button ~= "LeftButton" or not r3Bound or r3WaitForRelease or not Browse.Active()
-            or not wheel:IsShown() or addon.preview or (InCombatLockdown and InCombatLockdown()) then return end
-        if down and not r3Gesture then BeginR3()
-        elseif down == false then ResolveR3(false, r3Elapsed) end
+    local guard = CreateGuard(guardName)
+    guard:SetScript("OnClick", function(_, button, down)
+        if button == "LeftButton" and r3Bound and wheel:IsShown() and not addon.preview then R3Edge(down) end
     end)
-    guard:SetAttribute("_onstate-combat", [[
-        if newstate == "combat" then self:ClearBindings() end
-    ]])
-    RegisterStateDriver(guard, "combat", "[combat] combat; idle")
     return guard
 end
 
@@ -715,20 +696,6 @@ local function ReserveR3()
     end
     local ok, result = pcall(SetOverrideBindingClick, r3Guard, true, R3_KEY, guardName, "LeftButton")
     r3Bound = ok and result ~= false
-end
-
-local function DockTarget(box)
-    if not box or not box.HasFocus or not box:HasFocus() then return end
-    local chat = box.chatFrame
-    local dock = chat and chat.isDocked and chat.dock
-    if not dock or dock ~= GENERAL_CHAT_DOCK or not dock.selected or addon.db.diagnosticVisualOnly
-        or not chat.HasGamepadFocus or not chat:HasGamepadFocus() then return end
-    return box, dock
-end
-
-local function ChatDock()
-    local _, dock = DockTarget(activeEditBox)
-    return dock
 end
 
 -- Keyboard focus alone doesn't enable the native A/Send binding. The panel
@@ -760,15 +727,17 @@ local function HandleTabHandoff()
     end
     if not Browse.Active() or (target == Browse.Frame() and box == activeEditBox) then return false end
     ResetTabs()
+    -- A new chat frame owns X/Y even if the key names and edit box match.
+    ReleaseShortcuts()
     stickArmed = false
     Browse.Stop()
     activeEditBox = box
     if not OpenBrowse() then
         SwitchPage("CHANNELS")
-        RefreshEditHUD()
         return true
     end
     wheel:SetAlpha(0)
+    SyncShortcuts()
     return true
 end
 
@@ -796,9 +765,7 @@ end
 local pageTarget = addonName .. 'TabBindings'
 local function PageClick(_, button, down)
     if button ~= 'LeftButton' or boundLeft ~= pageTarget or boundRight ~= pageTarget or not wheel:IsShown()
-        or Browse.Active() or r3Gesture or editMode or currentPage == 'WHISPERS' or not canCommit() then return end
-    local chat = activeEditBox.chatFrame
-    if chat and chat.IsGamepadMenuOpen and chat:IsGamepadMenuOpen() then return end
+        or Browse.Active() or r3Gesture or currentPage == 'WHISPERS' or not canCommit() then return end
     -- Cancel the pending action even if the stick returns before key-up.
     if down then
         stickArmed, selected = false, nil
@@ -810,15 +777,8 @@ end
 
 local function BindTabs(left, right)
     if not tabGuard then
-        local owner = CreateFrame("Button", pageTarget, UIParent, "SecureHandlerStateTemplate")
-        owner:EnableMouse(false)
-        owner:RegisterForClicks('AnyDown', 'AnyUp')
-        owner:SetScript('OnClick', PageClick)
-        owner:SetAttribute("_onstate-combat", [[
-            if newstate == "combat" then self:ClearBindings() end
-        ]])
-        RegisterStateDriver(owner, "combat", "[combat] combat; idle")
-        tabGuard = owner
+        tabGuard = CreateGuard(pageTarget)
+        tabGuard:SetScript('OnClick', PageClick)
     end
     -- Mark ownership before either call, so even a partial failure unwinds.
     boundLeft, boundRight = left, right
@@ -905,22 +865,21 @@ function addon.PollR3(elapsed)
     r3Elapsed = 0
     local pressed = buttons and r3Index and buttons[r3Index + base]
     if type(pressed) ~= "boolean" then
-        if Browse.Active() then StopBrowsing() end
         r3Gesture, r3WaitForRelease = nil, true
+        if Browse.Active() then StopBrowsing() end
         ReleaseR3()
+        SyncShortcuts()
         return
     end
-    ResolveR3(pressed, dt)
-    if not wheel:IsShown() then return end -- short R3 opened the settings pane
-    if pressed then
-        if not r3WaitForRelease and not r3Gesture then BeginR3() end
-        return
-    end
+    if pressed then R3Edge(true); return end
     -- Do not reserve a ping which was already pressed before opening chat.
     if r3WaitForRelease then ReserveR3() end
-    local r3Released = r3Gesture ~= nil
-    r3Gesture, r3WaitForRelease = nil, false
-    if r3Released and activeEditBox:HasFocus() then PollTabs(dock, gp, buttons, base) end
+    r3WaitForRelease = false
+    if r3Gesture then
+        R3Edge(false)
+        PollTabs(dock, gp, buttons, base)
+    end
+    SyncShortcuts(buttons)
     if Browse.Active() then
         local ok, keep = pcall(Browse.Update, dt)
         if not ok then BrowseFailed() elseif not keep then StopBrowsing() end
@@ -929,24 +888,7 @@ end
 
 -- A stick excursion is a gesture: acquire once, update the selection during
 -- the sweep and commit only when it returns to the smaller neutral zone.
-local function updateDraft(action)
-    local box = activeEditBox
-    if not (action and canCommit() and box.GetText and box.SetText) then return end
-    local draft = box:GetText()
-    if (issecretvalue and issecretvalue(draft)) or type(draft) ~= 'string' or draft == '' then return end
-    -- Remove one UTF-8 code point at the tail, never a single byte of a Han character.
-    local text = action == 'CLEAR' and '' or draft:gsub('[%z\1-\127\194-\244][\128-\191]*$', '')
-    box:SetText(text)
-    if box.SetCursorPosition then box:SetCursorPosition(#text) end
-end
 local function commit()
-    if editMode then
-        local pending = editChoice
-        editChoice = nil
-        RefreshEditHUD()
-        updateDraft(pending)
-        return
-    end
     local entry = pages[currentPage][selected]
     if entry and entry.type == 'PAGE_SWITCH' then
         SwitchPage('CHANNELS')
@@ -1015,17 +957,9 @@ local function onStick(_, key, dx, dy, strength)
         if needsContacts then addon.RefreshWhisperPage() end
     elseif length >= .58 then
         stickArmed, stickCentered = true, false
-        if editMode then
-            local option
-            if math.abs(dy) > math.abs(dx) and math.abs(dy) >= .58 then
-                option = dy > 0 and 'CHAR' or 'CLEAR'
-            end
-            if option ~= editChoice then editChoice = option; RefreshEditHUD() end
-        else
-            local axis = math.deg(math.atan2(dy,dx))
-            local pos = math.floor((90-axis)/45 + .5) % 8 + 1
-            if selected ~= pos then selected = pos; RefreshVisuals() end
-        end
+        local axis = math.deg(math.atan2(dy,dx))
+        local pos = math.floor((90-axis)/45 + .5) % 8 + 1
+        if selected ~= pos then selected = pos; RefreshVisuals() end
     end
 end
 
@@ -1061,9 +995,10 @@ local function place()
     wheel.dragHub:EnableMouse(canDrag() == true)
 end
 local function resetGesture()
+    shortcutFailed = false
     r3Index, r3Resolved, r3Elapsed = nil, false, 0
     r3Gesture, r3WaitForRelease = nil, true
-    editMode, editChoice, stickArmed, stickCentered = false, nil, false, true
+    stickArmed, stickCentered = false, true
     whisperKey, needsContacts, selected = nil, false, nil
 end
 local function detach(self)
@@ -1076,7 +1011,6 @@ local function detach(self)
     StopBrowsing()
     activeEditBox, addon.preview = nil, false
     resetGesture()
-    RefreshEditHUD()
 end
 function addon.HideWheel()
     if wheel and wheel:IsShown() then wheel:Hide() end
@@ -1091,7 +1025,6 @@ function addon.ShowWheel(box, preview)
     activeEditBox = box
     place()
     SwitchPage('CHANNELS')
-    RefreshEditHUD()
     wheel:EnableGamePadStick(true)
     wheel:Show()
     if not preview then addon.PollR3(R3_POLL_INTERVAL) end
@@ -1106,6 +1039,7 @@ function addon.RefreshWheel()
     place()
     renderedPage = nil
     RefreshVisuals()
+    if Browse.Active() then SyncShortcuts() end
 end
 local function events(self, event)
     if event == 'PLAYER_REGEN_ENABLED' then
@@ -1113,6 +1047,7 @@ local function events(self, event)
         ResetTabs()
         ReleaseR3()
         ReleasePad()
+        ReleaseShortcuts()
         r3WaitForRelease = true
     elseif event == 'PLAYER_REGEN_DISABLED' or event == 'PLAYER_LEAVING_WORLD' then
         addon.HideWheel()
@@ -1184,14 +1119,14 @@ function addon.InitializeWheel()
     centerHint:SetPoint('CENTER',background,'CENTER',0,0)
     footerBackground = banner('gamepad-radial-menu-bottomtext',-2)
     footerBackground:SetPoint('CENTER',wheel,'BOTTOM',0,-5)
+    footerBackground.baseWidth = footerBackground:GetWidth()
     if InputPromptMixin and InputIconTextureMixin and InputDeviceIconSetManager then
         footer = CreateFrame('Frame',nil,wheel,'InputPromptOneIconWithTextTemplate')
         footer:SetPromptInputIconKey(1,R3_KEY)
     else
-        footer = Text('GameFontNormal',260,28)
+        footer = Text('GameFontNormal',330,28)
     end
     footer:SetPoint('CENTER',footerBackground,'CENTER',0,0)
-    editHub = makeEditor()
     makePreviewHandle()
     for _, key in ipairs({'CHANNEL_UI_UPDATE','GROUP_ROSTER_UPDATE','PLAYER_GUILD_UPDATE',
         'PLAYER_REGEN_DISABLED','PLAYER_REGEN_ENABLED','DISPLAY_SIZE_CHANGED','UI_SCALE_CHANGED','PLAYER_LEAVING_WORLD'}) do
