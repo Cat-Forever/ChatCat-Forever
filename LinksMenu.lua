@@ -25,6 +25,63 @@ function ns.RightStick()
   end
 end
 
+-- Each number is the number of tips in one column, starting with the link.
+-- Prefer a full-size row. On a handheld, two short tips often fit vertically
+-- without reducing the font size. Rings/trinkets can use a second column.
+local columnsByCount = {
+  {{1}},
+  {{1,1}, {2}},
+  {{1,1,1}, {1,2}, {2,1}, {3}},
+}
+local GAP, READABLE_SCALE = 10, 0.8
+
+local function FitTooltips(tips, count, leftRoom, rightRoom, height, overlayRoom, overlayRight)
+  local best, fallback
+  for _,pattern in ipairs(columnsByCount[count]) do
+    local columns, index, width, tallest = {}, 1, 0, 0
+    -- Align the item names across the first row, below "Currently equipped".
+    local heading = #pattern > 1 and tips[2].header or 0
+    for i,rows in ipairs(pattern) do
+      local col = {first=index, last=index+rows-1, width=0, height=i==1 and heading or 0}
+      for j=col.first,col.last do
+        local tip = tips[j]
+        col.width = math.max(col.width, tip.width)
+        col.height = col.height + tip.height + (j==col.first and 0 or GAP)
+      end
+      columns[i],index = col,col.last+1
+      width = width + col.width + (i==1 and 0 or GAP)
+      tallest = math.max(tallest, col.height)
+    end
+
+    -- Try the whole group on one side first, then split at column boundaries.
+    local maxScale = math.min(1, height/tallest)
+    local firstWidth = width
+    for split=#columns,1,-1 do
+      local rest = width-firstWidth-GAP
+      for side=1,2 do
+        local right = (rightRoom >= leftRoom) == (side==1)
+        local scale = math.min(maxScale, (right and rightRoom or leftRoom)/firstWidth)
+        if rest>0 then scale = math.min(scale, (right and leftRoom or rightRoom)/rest) end
+        if not best or scale > best.scale then
+          best = {columns=columns, split=split, right=right, scale=scale, height=tallest, heading=heading}
+          if scale==1 then return best end
+        end
+      end
+      firstWidth = firstWidth-columns[split].width-GAP
+    end
+
+    -- If the model leaves almost no side space, borrow the smallest possible
+    -- strip of the list, never the model. Move the group, not individual tips.
+    local scale = math.min(READABLE_SCALE, maxScale, overlayRoom/width)
+    if not fallback or scale>fallback.scale or (scale==fallback.scale and width<fallback.overlayWidth) then
+      fallback = {columns=columns, split=#columns, right=overlayRight, scale=scale, height=tallest,
+                  heading=heading, overlayWidth=width}
+    end
+  end
+  if fallback.scale > best.scale then return fallback end
+  return best
+end
+
 -- Build once on first use, after ChatCat's language and saved data are ready.
 function ns.BuildMenu()
   local HEIGHT = 594 -- as tall as the professions window
@@ -429,8 +486,11 @@ function ns.BuildMenu()
   }
   local FALLBACK_SLOTS = { INVTYPE_RANGED = 16, INVTYPE_RANGEDRIGHT = 16, INVTYPE_THROWN = 16 }
 
-  local tooltipOnRight = true
   local tooltipEntry -- the link the tooltip shows, nil while it is hidden
+  -- SharedTooltipTemplate normally clamps each frame separately, pushing the
+  -- outer comparison back over its neighbor. Only opt our private frames out.
+  local tips = {{frame=tooltip}, {frame=compareTooltips[1]}, {frame=compareTooltips[2]}}
+  for _,tip in ipairs(tips) do tip.frame:SetClampedToScreen(false) end
 
   local function HideTooltips()
     tooltipEntry = nil
@@ -452,22 +512,19 @@ function ns.BuildMenu()
     if not slots then
       return
     end
-    local point = tooltipOnRight and "TOPLEFT" or "TOPRIGHT"
-    local relativePoint = tooltipOnRight and "TOPRIGHT" or "TOPLEFT"
-    local previous, shown = tooltip, 0
+    local shown = 0
     local function Try(slot)
       local tip = compareTooltips[shown + 1]
       if not tip then
         return
       end
       tip:SetOwner(menu, "ANCHOR_NONE")
+      tip:ClearAllPoints()
+      tip:SetPoint('TOPLEFT',menu,'TOPLEFT') -- temporary anchor while measuring
       local setOk, hasItem = pcall(tip.SetInventoryItem, tip, "player", slot)
       if setOk and hasItem then
         shown = shown + 1
-        tip:ClearAllPoints()
-        tip:SetPoint(point, previous, relativePoint, 0, 0)
         tip:Show()
-        previous = tip
       else
         tip:Hide()
       end
@@ -526,11 +583,15 @@ function ns.BuildMenu()
     return true
   end
 
+  local function Edges(frame)
+    local scale = frame:GetEffectiveScale()/UIParent:GetEffectiveScale()
+    return (frame:GetLeft() or 0)*scale, (frame:GetRight() or 0)*scale
+  end
+
   local function PlaceTryOn()
-    local roomLeft = menu:GetLeft() or 0
-    local roomRight = UIParent:GetWidth() - (menu:GetRight() or 0)
+    local left,right = Edges(menu)
     tryOn:ClearAllPoints()
-    if roomRight >= roomLeft then
+    if UIParent:GetWidth()-right >= left then
       tryOn:SetPoint("TOPLEFT", menu, "TOPRIGHT", 4, 0)
     else
       tryOn:SetPoint("TOPRIGHT", menu, "TOPLEFT", -4, 0)
@@ -566,23 +627,72 @@ function ns.BuildMenu()
     item = true, quest = true, spell = true, enchant = true, achievement = true, currency = true,
   }
 
+  -- Measure after Show, in UIParent coordinates. The tooltips are direct
+  -- children of UIParent; their unscaled dimensions ignore the previous fit.
+  local last = {}
+  local function LayoutTooltips(force)
+    if not tooltipEntry or not tooltip:IsShown() then return end
+    local w,h = UIParent:GetWidth(),UIParent:GetHeight()
+    if w<=2*GAP or h<=2*GAP then return end
+    local left,right = Edges(menu)
+    local top = h - (menu:GetTop() or h)*menu:GetEffectiveScale()/UIParent:GetEffectiveScale()
+    local overlayRoom,overlayRight = w, w-right >= left
+    if tryOn:IsShown() then
+      local modelLeft,modelRight = Edges(tryOn)
+      left,right = math.min(left,modelLeft),math.max(right,modelRight)
+      overlayRoom,overlayRight = math.max(modelLeft,w-modelRight), w-modelRight >= modelLeft
+    end
+    local changed = force or w~=last.w or h~=last.h or left~=last.left or right~=last.right
+        or top~=last.top or overlayRoom~=last.overlayRoom or overlayRight~=last.overlayRight
+    local count = 0
+    for i,tip in ipairs(tips) do
+      local frame = tip.frame
+      if not frame:IsShown() then break end
+      count = i
+      local header = frame.header and math.max(18,frame.header:GetStringHeight()+4) or 0
+      local width = math.max(frame:GetWidth(), frame.header and frame.header:GetStringWidth()+12 or 0, 1)
+      local height = math.max(1,frame:GetHeight()) + header
+      if width~=tip.width or height~=tip.height or header~=tip.header then changed = true end
+      tip.width,tip.height,tip.header = width,height,header
+    end
+    if not changed and count==last.count then return end
+    last.w,last.h,last.left,last.right,last.top = w,h,left,right,top
+    last.overlayRoom,last.overlayRight,last.count = overlayRoom,overlayRight,count
+    local plan = FitTooltips(tips,count,left-2*GAP,w-right-2*GAP,h-2*GAP,overlayRoom-2*GAP,overlayRight)
+    local scale = plan.scale
+    if scale<=0 then return end
+    local y0 = math.max(GAP,math.min(top-plan.heading*scale,h-GAP-plan.height*scale))
+    local xLeft,xRight = left-GAP,right+GAP
+    if plan.overlayWidth then
+      local span = GAP+plan.overlayWidth*scale
+      if plan.right then xRight=w-span else xLeft=span end
+    end
+    for i,col in ipairs(plan.columns) do
+      local toRight = (i<=plan.split) == plan.right
+      local x = toRight and xRight or xLeft-col.width*scale
+      local y = i==1 and y0+plan.heading*scale or y0
+      for j=col.first,col.last do
+        local tip = tips[j]
+        local frame = tip.frame
+        if frame:GetScale()~=scale then frame:SetScale(scale) end
+        frame:ClearAllPoints()
+        frame:SetPoint('TOPLEFT',UIParent,'TOPLEFT',x/scale,-y/scale-tip.header)
+        y = y + (tip.height+GAP)*scale
+      end
+      if toRight then xRight = x+(col.width+GAP)*scale else xLeft = x-GAP*scale end
+    end
+  end
+
+  local picker, pending, pendingLink -- keep the exact link shown when the picker opened
   local function UpdateTooltip()
     local entry = SelectedEntry()
-    if not entry or not Active() then
+    if not entry or not Active() or picker:IsShown() then
       HideTooltips()
       return
     end
-    local roomLeft = menu:GetLeft() or 0
-    local roomRight = UIParent:GetWidth() - (menu:GetRight() or 0)
-    tooltipOnRight = roomRight >= roomLeft
-    local beside = tryOn:IsShown() and tryOn or menu -- past the try-on model when it is open
     tooltip:SetOwner(menu, "ANCHOR_NONE")
     tooltip:ClearAllPoints()
-    if tooltipOnRight then
-      tooltip:SetPoint("TOPLEFT", beside, "TOPRIGHT", 4, 0)
-    else
-      tooltip:SetPoint("TOPRIGHT", beside, "TOPLEFT", -4, 0)
-    end
+    tooltip:SetPoint('TOPLEFT',menu,'TOPLEFT')
     local kind = entry.data:match("^([^:]+)")
     local ok = TOOLTIP_KINDS[kind] and pcall(tooltip.SetHyperlink, tooltip, entry.data)
     if not ok or tooltip:NumLines() == 0 then
@@ -594,6 +704,7 @@ function ns.BuildMenu()
     tooltip:Show()
     tooltipEntry = entry
     ShowComparisons(entry)
+    LayoutTooltips(true)
   end
 
   local function PreviewKind(entry)
@@ -609,7 +720,6 @@ function ns.BuildMenu()
     end
   end
 
-  local picker, pending, pendingLink -- keep the exact link shown when the picker opened
   local targets, targetIndex = {}, 1
 
   local function UpdateFooter()
@@ -911,6 +1021,9 @@ function ns.BuildMenu()
       local x = ROW_HEIGHT + 12 + math.min(anchor.text:GetStringWidth(), anchor.text:GetWidth())
       picker:SetPoint("TOPLEFT", anchor, "TOPLEFT", x, 0)
     end
+    -- The tooltip layer is above the picker. On narrow screens it may use
+    -- part of the list, so clear it while choosing a destination.
+    HideTooltips()
     picker:Show()
     UpdateFooter()
   end
@@ -970,6 +1083,7 @@ function ns.BuildMenu()
   picker:SetScript("OnHide", function()
     pending, pendingLink = nil, nil
     if menu:IsShown() then
+      if Active() then UpdateTooltip() end
       UpdateFooter()
     end
   end)
@@ -1248,6 +1362,8 @@ function ns.BuildMenu()
     FollowGameWindows(elapsed)
     UpdateActive()
     UpdateFocusLooks(wasActive and true or false)
+    -- Item data can resize a shown tooltip without changing its selected row.
+    LayoutTooltips()
     if wasActive and not picker:IsShown() then
       ScrollWithStick(elapsed)
       if tryOn:IsShown() then

@@ -22,7 +22,10 @@ end
 function methods:GetName()return self.id end
 function methods:GetLeft()return 16 end
 function methods:GetRight()return 720 end
+function methods:GetTop()return UIParent:GetHeight()-116 end
+function methods:SetClampedToScreen(flag)self.clamped=flag end
 function methods:GetHeight()return self.height or 480 end
+function methods:GetStringHeight()return 14 end
 function methods:GetWidth()return self.width or 260 end
 function methods:EnableGamePadButton(flag)self.buttons=flag end
 function methods:SetPropagateKeyboardInput(flag)self.propagate=flag end
@@ -109,6 +112,7 @@ assert(childrenWith(m,'拾取') and childrenWith(m,'专业') and childrenWith(m,
 assert(ChatCatLinksTooltip.link=='item:14')
 press('PAD4');assert(ChatCatLinksTooltip.text==trade)
 press('PADRSHOULDER');assert(ChatCatLinksTooltip.link=='item:10:1' and ChatCatLinksCompare1.shown)
+assert(loadfile('tests/link_layout.lua'))(m,press,tick)
 press('PAD3');assert(ChatCatLinksTryOn.shown);press('PAD3');assert(not ChatCatLinksTryOn.shown)
 press('PAD4');press('PADRSHOULDER');assert(ChatCatLinksTooltip.link=='quest:20')
 press('PADRSHOULDER');assert(ChatCatLinksTooltip.text==trade)
