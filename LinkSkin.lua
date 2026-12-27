@@ -9,7 +9,7 @@ local labels = {
   Shapes = {PAD1='×', PAD2='○', PAD3='□', PAD4='△', PADLSHOULDER='L1', PADRSHOULDER='R1', PADLTRIGGER='L2', PADRTRIGGER='R2'},
   Reverse = {PAD1='B', PAD2='A', PAD3='Y', PAD4='X', PADLSHOULDER='L', PADRSHOULDER='R', PADLTRIGGER='ZL', PADRTRIGGER='ZR'},
 }
-local pseudo = {DPAD_UPDOWN='DIRPADVERTICAL', RSTICK_UPDOWN='PADRSTICKAXIS'}
+local pseudo = {DPAD_UPDOWN='DIRPADVERTICAL', DPAD_LEFTRIGHT='DIRPADHORIZONTAL', RSTICK_UPDOWN='PADRSTICKAXIS'}
 local stickGlyph = {Letters='Gamepad-Xbox1-StickR-UpDown-Normal', Shapes='Gamepad-PS-StickR-UpDown-Normal', Reverse='gamepad-switch-128x-stick-r-normal'}
 local function style()
   local manager = InputDeviceIconSetManager
@@ -20,6 +20,7 @@ function ns.AtlasExists(atlas)
 end
 function ns.KeyLabel(key)
   if key=='DPAD_UPDOWN' then return '↑↓' end
+  if key=='DPAD_LEFTRIGHT' then return '←→' end
   if key=='RSTICK_UPDOWN' then return 'RS ↑↓' end
   return (labels[style()] or labels.Letters)[key] or key
 end

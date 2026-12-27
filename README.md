@@ -2,9 +2,9 @@
 
 # ChatCat
 
-《魔兽世界：无限》国服手柄聊天插件。用右摇杆切换频道、编辑草稿、翻看聊天记录，也能从好友列表和队伍浏览器直接密语或邀请玩家。
+ChatCat 是《魔兽世界：无限》的手柄聊天插件。你可以用右摇杆切换频道、编辑草稿、翻看聊天记录，也能从好友列表和队伍浏览器直接密语或邀请玩家。界面支持简体中文和英文，默认跟随客户端，也可在设置中手动切换。
 
-**当前版本：`1.0.0-zhCN.58`** · [English quick start](#english-quick-start) · [安装与更新](#安装与更新) · [按键速查](#按键速查) · [聊天链接](#聊天链接) · [聊天浏览](#聊天浏览) · [好友和队伍浏览器](#好友和队伍浏览器)
+**当前版本：`1.0.0.59`** · [English quick start](#english-quick-start) · [安装与更新](#安装与更新) · [按键速查](#按键速查) · [聊天链接](#聊天链接) · [聊天浏览](#聊天浏览) · [好友和队伍浏览器](#好友和队伍浏览器)
 
 ## 安装与更新
 
@@ -113,9 +113,20 @@
 
 ## 界面与设置
 
-点击小地图上的蓝猫图标，或打开 **游戏设置 → 插件 → ChatCat → 打开轮盘设置**。小地图图标可以拖动；隐藏后可在设置中恢复。
+非战斗时点击小地图上的蓝猫图标，或打开 **游戏设置 → 插件 → ChatCat → 打开轮盘设置**。也可以在常用页短按 **R3** 直接进入常用项设置。窗口使用游戏原生头像框、任务列表底图和按键提示，不需要安装 ControllerCompanion。
 
-- **语言**：点击「常规设置」旁的语言按钮，在「跟随客户端」「English」「中文」之间循环切换，即时生效，账号共享。默认中文客户端使用简体中文，其他客户端使用英文。切换语言不修改频道目标、角色名、草稿和自定义常用项。
+| 设置窗口（Xbox 布局） | 操作 |
+| --- | --- |
+| 十字键上下 / 右摇杆上下 | 选择上一行或下一行，自动跳过锁定项 |
+| 十字键左右 | 调整数值或选项；在常用项中切换列 |
+| A | 切换勾选、按下按钮或开始编辑。文字用键盘输入，再按 A 或 B 结束编辑 |
+| LB / RB | 切到常规设置 / 常用页，保留未保存的内容 |
+| LT / RT | 跳到上一组 / 下一组 |
+| B | 退出预览、返回常规设置或关闭窗口 |
+
+常规设置即时生效。常用项要按「保存常用项」或「保存并预览常用页」才会写入。取消、关闭窗口或进入战斗会放弃未保存的常用项修改。
+
+- **语言**：在「常规设置」第一行切换「跟随客户端」「English」「中文」，即时生效，账号共享。默认中文客户端使用简体中文，其他客户端使用英文。切换语言不修改频道目标、角色名、草稿和自定义常用项。
 - **轮盘**：默认跟随原生主轮盘的位置、大小和配色。取消「跟随原生主轮盘的位置、大小和配色」后，可拖动预览轮盘，调整缩放、不透明度和选中颜色。
 - **样式**：频道、常用和密语共用原生八格轮盘，每格 45°。草稿编辑保留上下半轮。缺少绘制接口时使用插件自带的备用贴图。
 - **提示条**：聊天浏览、好友和队伍浏览器沿用原生背包底部的提示样式。姓名与操作分两行居中，按键图标跟随游戏识别的手柄布局。
@@ -124,7 +135,8 @@
 
 Copy `ChatCat.toc`, all ten top-level `.lua` files, `LICENSE-ControllerCompanion.txt` and the `Textures` folder into `_forever_/Interface/AddOns/ChatCat/`. Enable ChatCat and open the chat input outside combat.
 
-- **Language:** Click the cat on the minimap. The button next to General cycles through Auto, English and Chinese. On a Chinese client, click **语言：跟随客户端** once for English. Your choice applies immediately and is saved for the account.
+- **Settings:** Click the minimap cat outside combat, or tap R3 on Favorites. Use LB / RB for tabs, LT / RT for groups, the D-pad or right stick to move, left/right to adjust or select a field, A to activate and B to go back. Type with a keyboard. Save favorites before closing.
+- **Language:** The first row of General cycles through Auto, English and Chinese. On a Chinese client, click **语言：跟随客户端** once for English. Your choice applies immediately and is saved for the account.
 - **Wheel:** Point the right stick at an item, then release to select. Press **LB** or **RB** to switch between Channels and Favorites. Point down on Channels for the seven most recent whisper contacts, then down again to go back.
 - **Favorites:** Up opens Chat Links by default. Uncheck **Enable Chat Links** in Favorites settings to customize a fifth slot (Up), then save. This pauses collection without clearing link history. Re-enabling Chat Links hides your saved top favorite without deleting it. The bottom three slots are Follow (lower left), Reload (down) and Roll (lower right).
 - **Chat Links:** Adapted from ControllerCompanion, no separate installation needed. Use LB / RB for tabs, A to choose a destination, X to try on items, Y to filter public channels and B to go back. Inserting adds to the current draft; sending shares just the link. Clear the saved history in Favorites settings.
@@ -139,12 +151,12 @@ Copy `ChatCat.toc`, all ten top-level `.lua` files, `LICENSE-ControllerCompanion
 lua5.1 tests/wheel.lua
 ```
 
-入口会一并运行聊天链接、语言、好友和轮盘绘制测试。测试模拟聊天框、手柄和界面 API；实际图集、缩放和手柄响应仍需在游戏中检查。
+入口会一并运行设置导航、聊天链接、语言、好友和轮盘绘制测试。测试模拟聊天框、手柄和界面 API；实际图集、缩放和手柄响应仍需在游戏中检查。
 
 `tools/edit_art.py` 生成备用编辑圆心，`tools/quick_icons.py` 生成骰子、羽笔卷轴和聊天链接图标。重新生成贴图需要 Python、Pillow 和 NumPy，玩家安装插件不需要这些依赖。
 
 ## 致谢
 
-聊天链接功能改编自 Mathis Becker 的 ControllerCompanion v1.2.4。`ChatLinks.lua`、`LinkSkin.lua`、`LinksMenu.lua` 中包含其代码。Copyright (c) 2026 Mathis Becker，按 [MIT 许可证](LICENSE-ControllerCompanion.txt) 使用和分发。
+聊天链接功能改编自 Mathis Becker 的 ControllerCompanion v1.2.4。`ChatLinks.lua`、`LinkSkin.lua`、`LinksMenu.lua` 中包含其代码。Copyright (c) 2026 Mathis Becker，按 [MIT 许可证](LICENSE-ControllerCompanion.txt) 使用和分发。设置窗口复用这些界面组件，布局与手柄操作参考 ControllerCompanion v2.1.0。
 
 ChatCat 的早期手柄交互实验基于 PadPilot 的 [VoiceWheel](https://www.curseforge.com/wow/addons/padpilot-voicewheel)。自 `1.0.0-zhCN.36` 起，ChatCat 重新实现了启动、设置、命令、小地图、轮盘会话和摇杆交互。感谢原作者的启发。本项目为非官方插件，不代表原作者或暴雪。

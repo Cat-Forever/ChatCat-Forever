@@ -2,7 +2,7 @@
 -- so upgrading doesn't need to touch the user's WTF folder.
 local packageName, addon = ...
 local L = addon.L
-addon.VERSION = '1.0.0-zhCN.58'
+addon.VERSION = '1.0.0.59'
 addon.art = 'Interface\\AddOns\\' .. packageName .. '\\Textures\\'
 local host = CreateFrame('Frame')
 local function preferences()
@@ -96,6 +96,7 @@ end
 local delay = 0
 local function tick(_, seconds)
     if addon.preview then return end
+    if addon.settingsWindow and addon.settingsWindow:IsShown() then return end
     if addon.Links and addon.Links.IsOpen() then return end
     if not addon.db.autoOpen or (InCombatLockdown and InCombatLockdown()) then
         if addon.wheel:IsShown() then addon.HideWheel() end

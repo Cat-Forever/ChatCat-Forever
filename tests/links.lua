@@ -197,6 +197,7 @@ links.Open(box);assert(not links.IsOpen())
 
 -- A toggle never reuses an armed stick gesture, or erases a hidden row.
 page();stick(90);addon.OpenFavoriteSettings()
+assert(not addon.wheel.shown and not bound());addon.PreviewFavorites()
 ChatCatFavorite1Direct:SetChecked(true);click('保存常用项')
 local oldTop=addon.Favorites.List()[1];assert(oldTop.direct)
 enable(true);click('保存常用项');stick(0,0)
@@ -210,7 +211,7 @@ clearRow(1);click('保存常用项');assert(button('常用项  1/5') and not lab
 choose(90);assert(not links.IsOpen() and #sent==2 and not addon.db.favorites[1])
 addon.SetLanguage('enUS');assert(button('Favorites  1/5') and caption(top,'Up'))
 enable(true);click('Save Favorites');assert(label('Chat Links') and button('Favorites  1/4'))
-addon.settingsWindow:Hide();choose(90);assert(links.IsOpen())
+addon.settingsWindow:Hide();poll();page();choose(90);assert(links.IsOpen())
 addon.OpenFavoriteSettings();enable(false);click('Save Favorites')
 assert(not links.IsOpen() and not next(source.events) and #links.GetLinks()==1)
 print('PASS: Chat Links defaults on, staged toggle, validation/cancel, 4/5 slots, draft and direct safety, history pause and resume')

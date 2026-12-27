@@ -7,9 +7,14 @@ local function widget(name)
     if name then _G[name]=f end
     return f
 end
-function CreateFrame(_,name,parent,template)
+function CreateFrame(kind,name,parent,template)
     local f=widget(name); frames[#frames+1]=f
-    if template=='InputPromptOneIconWithTextTemplate' then
+    f.type,f.parent,f.template=kind,parent,template
+    if template=='PortraitFrameTemplate' then
+        f.CloseButton=widget()
+        function f:SetTitle(text) self.title=text end
+        function f:SetPortraitToAsset(icon) self.portrait=icon end
+    elseif template=='InputPromptOneIconWithTextTemplate' then
         f.parent=parent
         function f:SetPromptInputIconKey(i,k) assert(i==1);self.key=k end
         function f:SetPromptText(t) self.text=t;self:SetSize(24+4+#t*5,24) end
@@ -17,6 +22,15 @@ function CreateFrame(_,name,parent,template)
     return f
 end
 function methods:SetScript(k,fn) self.scripts[k]=fn end
+function methods:HookScript(k,fn)
+    local old=self.scripts[k]
+    self.scripts[k]=function(...) if old then old(...) end;fn(...) end
+end
+function methods:Click()
+    if not self:IsEnabled() then return end
+    if self.type=='CheckButton' then self:SetChecked(not self:GetChecked()) end
+    if self.scripts.OnClick then self.scripts.OnClick(self,'LeftButton') end
+end
 function methods:RegisterEvent(e) self.events[e]=true end
 function methods:UnregisterEvent(e) self.events[e]=nil end
 function methods:UnregisterAllEvents() self.events={} end
@@ -50,8 +64,16 @@ function methods:GetText() return self.text or '' end
 function methods:GetStringWidth() return #self:GetText()*5 end
 function methods:SetAutoFocus() end
 function methods:SetMaxLetters() end
-function methods:ClearFocus() end
-function methods:IsVisible() return self.shown end
+function methods:SetFocus()
+    self.focus=true
+    if self.scripts.OnEditFocusGained then self.scripts.OnEditFocusGained(self) end
+end
+function methods:ClearFocus()
+    if not self.focus then return end
+    self.focus=false
+    if self.scripts.OnEditFocusLost then self.scripts.OnEditFocusLost(self) end
+end
+function methods:IsVisible() return self.shown and (not self.parent or not self.parent.IsVisible or self.parent:IsVisible()) end
 function UnitGUID() return 'TestGUID' end
 function GetLocale() return 'zhCN' end
 LOOT_ITEM_SELF='You receive loot: %s.'
@@ -72,8 +94,17 @@ function methods:AddMaskTexture(t)
     table.insert(self.masks,t)
 end
 function methods:SetEnabled(v) self.enabled=v end
-function methods:EnableGamePadButton(v) assert(v==false) end
+function methods:IsEnabled() return self.enabled~=false end
+function methods:EnableGamePadButton(v) assert(not v or self==ChatCatSettings);self.buttons=v end
 function methods:EnableGamePadStick(v)self.stickEnabled=v end
+function methods:SetPropagateKeyboardInput(v)self.propagate=v end
+function methods:GetPropagateKeyboardInput()return self.propagate end
+function methods:SetIgnoreParentAlpha(v)self.ignoreParentAlpha=v end
+function methods:CreateAnimationGroup()return widget()end
+function methods:CreateAnimation()return widget()end
+for name in ('SetClampRectInsets SetLooping SetOrder SetSmoothing Play SetTarget SetOffset SetDuration EnableMouseWheel SetNormalFontObject SetDisabledFontObject SetNormalTexture SetPushedTexture SetDisabledTexture SetHighlightTexture'):gmatch('%S+') do
+    methods[name]=function() end
+end
 for name in ('SetColorTexture SetSnapToPixelGrid SetTexelSnappingBias SetAllPoints SetBlendMode SetFrameStrata SetFrameLevel SetMovable SetClampedToScreen EnableMouse SetDrawLayer SetShadowOffset SetShadowColor SetTextColor SetJustifyH SetJustifyV RegisterForDrag RegisterForClicks SetHeight ClearAllPoints SetWordWrap SetChecked SetMinMaxValues SetValueStep SetValue'):gmatch('%S+') do
     methods[name]=function() end
 end
@@ -169,6 +200,8 @@ function edit:GetText() return self.text end
 function edit:SetText(t) self.text=t end
 function edit:SetCursorPosition(p) self.cursor=p end
 ACTIVE_CHAT_EDIT_BOX=edit
+UISpecialFrames={}
+C_XMLUtil={GetTemplateInfo=function(id) if id=='PortraitFrameTemplate' then return {} end end}
 local channels={7,'综合 - 暴风城',false, 5,'交易 - 城市',false, 9,'大脚世界频道',false, 3,'寻求组队',false}
 function GetChannelList() return unpack(channels) end
 GamepadChatWheelDB={whispers={TestGUID={pins={'旧固定好友','伙伴#2468'},recent={}}},exclusiveR3=false,customPositionUiparentV071=true,scale=1.2,placement='CUSTOM',x=-100,y=110,opacity=.62}
@@ -196,11 +229,10 @@ do
     assert(addon.db==GamepadChatWheelDB)
     assert(_G[addonName..'RecoveryLauncher'].name==addonName)
     assert(addon.minimapButton.brandIcon.texture==prefix..'chatcat_minimap.tga')
-    local logo=false
-    for _,t in ipairs(addon.settingsWindow.textures) do
-        if t.texture==prefix..'chatcat_icon.tga' then logo=true end
-    end
-    assert(logo, 'missing ChatCat settings icon')
+    local settings=addon.settingsWindow
+    assert(settings.template=='PortraitFrameTemplate' and settings.title==addonName)
+    assert(settings.portrait==prefix..'chatcat_icon.tga' and UISpecialFrames[1]=='ChatCatSettings')
+    assert(not settings.buttons and not settings.stickEnabled)
 end
 local w=addon.wheel
 assert(not w:IsShown() and w.width==400 and w.height==590)
@@ -553,8 +585,9 @@ local function click(part) local b=button(part);assert(b.enabled~=false);b.scrip
 addon.ShowVoiceWheelGUI()
 assert(not pcall(button,'密语好友') and not _G[addonName..'FriendFilter'])
 assert(button('常用项  0/4').width==255)
+poll();assert(not w.shown and not binding and not next(shoulders.bindings))
 addon.settingsWindow:Hide()
-assert(edit.text=='组队来人' and binds==1 and pingCount==0)
+poll();assert(w.shown and binding==guard and edit.text=='组队来人' and binds==2 and clears==1 and pingCount==0)
 print('PASS: bidirectional recency, entry-only default, stay after selection, two dots, 8 sectors, stable selection, same-realm dedup, Battle.net, legacy pins ignored, contact picker removed')
 
 -- IDs can change while highlighted. Disabled/absent channels must not mutate the draft.
@@ -674,7 +707,7 @@ assert(addon.settingsWindow.shown and ChatCatFavoritesPane.shown and edit.text==
 addon.settingsWindow:Hide();edit.focused=true;poll();checkHome()
 pressR3();page();page('PADLSHOULDER');assert(hub.shown and label('聊天频道'));edit.text='test';choose(90)
 assert(hub.shown and edit.text=='tes' and calls.follow==1)
-assert(binds==2 and clears==1 and pingCount==0)
+assert(binds==3 and clears==2 and pingCount==0)
 -- Only the secure state driver may release bindings during combat.
 combat=true; w.scripts.OnEvent(w,'PLAYER_REGEN_DISABLED'); combatState(guard,'combat')
 poll(); assert(not w:IsShown() and not binding and blockedWrites==0)
@@ -1556,7 +1589,7 @@ do
     RandomRoll=nil;choose(-45);assert(calls.error:find('掷骰子'));checkPageDots(2)
     RandomRoll=function()rolls[#rolls+1]={1,100};error('refused')end;choose(-45);assert(#rolls==4)
     combat=true;assert(not addon.ExecuteCommand('ROLL'));combat=false;assert(#rolls==4);checkPageDots(2)
-    addon.ShowVoiceWheelGUI();click('常用项  1/4');clearRow(8);save();assert(count()==0)
+    addon.ShowVoiceWheelGUI();click('常用项  1/4');addon.PreviewFavorites();clearRow(8);save();assert(count()==0)
     checkArtwork(fixedIcons)
     assert(sent==0);addon.settingsWindow:Hide();addon.HideWheel();RandomRoll,SendChatMessage=oldRoll,oldSend
     print('PASS: .37 favorites page, physical directions, roll ranges, no repeat/auto-send, safe draft handling, settings persistence and validation, live refresh, cancellation, preview, combat')
@@ -1890,7 +1923,7 @@ do
 
     local markFrame,barFrame
     for _,f in ipairs(frames) do
-        if not markFrame and f.textures[1] and f.textures[1].atlas=='gamepad-largecursor-white' then markFrame=f end
+        if f.parent==UIParent and f.textures[1] and f.textures[1].atlas=='gamepad-largecursor-white' then markFrame=f end
         if not barFrame and f.textures[1] and f.textures[1].atlas=='gamepad-footer-slot-bg' and f.labels then barFrame=f end
     end
     assert(markFrame and barFrame)
@@ -2357,3 +2390,4 @@ assert(loadfile('tests/friends.lua'))(addonName,widget,frames)
 assert(loadfile('tests/radial.lua'))(addonName,addon,methods,frames)
 assert(loadfile('tests/links.lua'))(addon,methods,frames,edit,choose,poll,page,click,widget,calls,
     function() return binding or next(shoulders.bindings) end,button,stick,label,clearRow)
+assert(loadfile('tests/settings.lua'))(addon,frames,edit,poll,button,stick,widget)
