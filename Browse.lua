@@ -293,7 +293,7 @@ local function renderFooter(bar, who, actions, message)
     note:SetShown(message ~= nil)
     if message then rowWidth = rowWidth + (count > 0 and 15 or 0) + textWidth(note) end
     local nameHeight = math.max(16, math.ceil(query(bar.caption.GetStringHeight, bar.caption) or 0))
-    bar:SetSize(math.max(textWidth(bar.caption), rowWidth) + 20, nameHeight + 48)
+    bar:SetSize(math.max(textWidth(bar.caption), rowWidth) + 20, who ~= "" and nameHeight + 48 or 44)
     local x = -rowWidth / 2
     for i=1,count do
         local prompt = bar.prompts[i]
@@ -1072,10 +1072,12 @@ do
     local left, top = GAMEPAD_FACE_LEFT or "PAD3", GAMEPAD_FACE_TOP or "PAD4"
     local friendsPanel, syncFinder
 
+    local function browsing(browser, parent)
+        return parent:IsVisible() and browser:IsVisible()
+            and parent.selectedTab == (LFGPARENT_BROWSING_TAB_INDEX or 2) and not browser.searching
+    end
     local function selectedResult(browser, parent)
-        if not parent:IsVisible() or not browser:IsVisible()
-            or parent.selectedTab ~= (LFGPARENT_BROWSING_TAB_INDEX or 2)
-            or browser.searching or browser.searchFailed then return end
+        if not browsing(browser, parent) or browser.searchFailed then return end
         local selected = browser.selectionBehavior:GetSelectedElementData()
         local data = selected[1] and selected[1].data
         local id = data and not data.dividerType and public(data.resultID)
@@ -1115,8 +1117,9 @@ do
     end
     local function faceActions(style, primary, secondary)
         local x, y = faceKeys(style)
-        local actions = {{x, primary, style == "Shapes" and "□" or "X"}}
-        if secondary then actions[2] = {y, secondary, style == "Shapes" and "△" or "Y"} end
+        local actions = {}
+        if primary then actions[1] = {x, primary, style == "Shapes" and "□" or "X"} end
+        if secondary then actions[#actions+1] = {y, secondary, style == "Shapes" and "△" or "Y"} end
         return actions
     end
     local function faceHeld(only)
@@ -1196,21 +1199,18 @@ do
             if not ok or done == false then actionError(L.InvitationFailed) end
             sync()
         end
-        local function bind(style)
+        local function nativeTarget(button)
+            if not button or not button:IsVisible() or not button:IsEnabled() then return end
+            local key = button:GetName()
+            if key and _G[key] == button then return key end
+        end
+        local function bind(style, xTarget, yTarget)
             if not owner then owner = makePad(padName, onInvite) end
             local x, y = faceKeys(style)
-            local refreshName = browser.RefreshButton:GetName()
-            if not refreshName or _G[refreshName] ~= browser.RefreshButton then return false end
-            local xTarget = padName
-            if not current.solo then
-                local send = browser.SendMessageButton
-                xTarget = send and send:GetName()
-                if not xTarget or _G[xTarget] ~= send or not send:IsEnabled() then return false end
-            end
             bound = style -- release must unwind a partially installed pair
-            if SetOverrideBindingClick(owner, true, x, xTarget, "LeftButton") == false then return false end
+            if xTarget and SetOverrideBindingClick(owner, true, x, xTarget, "LeftButton") == false then return false end
             -- Native refresh preserves category/activities and owns the protected search.
-            if SetOverrideBindingClick(owner, true, y, refreshName, "LeftButton") == false then return false end
+            if yTarget and SetOverrideBindingClick(owner, true, y, yTarget, "LeftButton") == false then return false end
             return true
         end
         local elapsed = 0
@@ -1219,26 +1219,32 @@ do
             if elapsed >= .08 then elapsed = 0; sync() end
         end
         sync = function()
-            if not current or blocked(parent) or not browser:IsVisible() or not parent:IsVisible() then
+            if not browsing(browser, parent) or blocked(parent) then
                 if bound or plate:IsShown() then hide() end
                 return
             end
+            -- Refresh belongs to the browser, not to a selected search result.
             local style = inputStyle()
-            if bound and (bound ~= style or not rendered or rendered.id ~= current.id
-                or rendered.solo ~= current.solo or rendered.who ~= current.who) then hide() end
-            if not bound and not failed and browser.RefreshButton and SetOverrideBindingClick
-                and ClearOverrideBindings and RegisterStateDriver then
+            local id, who = current and current.id, current and current.who
+            local xTarget = current and (current.solo and padName or query(nativeTarget, browser.SendMessageButton))
+            local yTarget = query(nativeTarget, browser.RefreshButton)
+            if rendered and (rendered.style ~= style or rendered.id ~= id or rendered.who ~= who
+                or rendered.x ~= xTarget or rendered.y ~= yTarget) then hide() end
+            if not bound and not failed and (xTarget or yTarget) and browser.RefreshButton
+                and SetOverrideBindingClick and ClearOverrideBindings and RegisterStateDriver then
                 if faceHeld() then return end
-                local ok, installed = pcall(bind, style)
+                local ok, installed = pcall(bind, style, xTarget, yTarget)
                 if not ok or not installed then failed = true; release() end
+                rendered = nil
             end
-            if rendered == current and plate.locale == addon.locale then return end
-            rendered = current
+            if not bound and not current then return end
+            if rendered and plate.locale == addon.locale then return end
+            rendered = {style=style, id=id, who=who, x=xTarget, y=yTarget}
             if bound then
-                local actions = faceActions(style, current.solo and 'InvitePlayer' or 'WhisperLeader', 'SearchAgain')
-                renderFooter(plate, current.who, actions)
+                local primary = xTarget and (current.solo and 'InvitePlayer' or 'WhisperLeader')
+                renderFooter(plate, who, faceActions(style, primary, yTarget and 'SearchAgain'))
             else
-                renderFooter(plate, current.who, nil, current.solo and L.Solo or L.Leader)
+                renderFooter(plate, who, nil, current.solo and L.Solo or L.Leader)
             end
             if not plate:IsShown() then plate:Show() end
         end
@@ -1249,15 +1255,11 @@ do
             hide()
         end
         refresh = function()
+            if not browsing(browser, parent) then close(); return end
             resultID = query(selectedResult, browser, parent)
             current = resultID and query(listing, resultID)
-            if not current then
-                listener:SetScript("OnUpdate", nil)
-                failed = nil
-                hide()
-                return
-            end
-            -- Only watch focus / controller changes while a listing is selected.
+            if not current then failed = nil end
+            -- Watch focus and button availability even when the result list is empty.
             -- Never poll the scroll tree or perform an action from OnUpdate.
             listener:SetScript("OnUpdate", tick)
             sync()

@@ -2395,16 +2395,40 @@ do
     local finder={db={},GetActiveEditBox=getEdit}
     assert(loadfile('Locale.lua'))(addonName,finder)
     assert(loadfile('Browse.lua'))(addonName,finder)
-    listener,plate=frames[first],frames[first+1];disabled()
+    listener,plate=frames[first],frames[first+1]
     local hint=plate.labels[2]
+    local function searchOnly(y)
+        assert(plate.shown and plate.caption:GetText()=='' and plate.height==44)
+        assert(next(mapped)==y and not next(mapped,y) and mapped[y]==refreshButton)
+        assert(hint:GetText()=='|A:'..style..'-'..y..':24:24|a 重新搜索',hint:GetText())
+    end
     local function expect(x,y,action)
         assert(plate.shown and mapped[x]==(results[chosen].numMembers==1 and owner or send) and mapped[y]==refreshButton and not mapped.PAD2)
         local text=hint:GetText()
         assert(text:find(style..'-'..x..':24:24|a '..action,1,true) and text:find(style..'-'..y..':24:24|a 重新搜索',1,true),text)
     end
+    searchOnly('PAD4');click('PAD4');disabled();assert(refreshes==1)
+    browser.searching=false;browser:UpdateButtonState();searchOnly('PAD4') -- empty results
+    browser.searchFailed=true;selectID(10);searchOnly('PAD4') -- ignore stale selection on failure
+    click('PAD4');disabled();assert(refreshes==2 and #invites==0 and #tells==0)
+    browser.searching=false;browser.searchFailed=false;browser:UpdateButtonState()
+    refreshButton.disabled=true;tick();disabled();refreshButton.disabled=false;tick();searchOnly('PAD4')
+    focus=true;tick();disabled();focus=false;tick();searchOnly('PAD4')
+    menu=true;tick();disabled();menu=false;tick();searchOnly('PAD4')
+    combat=true;driver(owner,'combat');event('PLAYER_REGEN_DISABLED');disabled()
+    combat=false;event('PLAYER_REGEN_ENABLED');searchOnly('PAD4')
+    parent.selectedTab=1;browser:UpdateButtonState();disabled()
+    parent.selectedTab=2;browser:UpdateButtonState();searchOnly('PAD4')
+    local oldPrompt,oldTexture=InputPromptMixin,InputIconTextureMixin
+    InputPromptMixin,InputIconTextureMixin={},{}
+    selectID(21);assert(plate.prompts[1].key=='PAD3' and plate.prompts[2].shown)
+    selectID(nil);assert(plate.prompts[1].key=='PAD4' and plate.prompts[1].text=='重新搜索' and not plate.prompts[2].shown)
+    InputPromptMixin,InputIconTextureMixin=oldPrompt,oldTexture
+    browser:Hide();disabled();browser:Show();searchOnly('PAD4')
+    print('PASS: finder Y refreshes without a selection, including empty and failed results, only while the browser is ready')
     for _,b in ipairs({0,1})do
         base=b;held={[base]=false,[base+2]=true};selectID(10);disabled()
-        held[base+2]=false;tick();expect('PAD3','PAD4','邀请玩家');selectID(nil);disabled()
+        held[base+2]=false;tick();expect('PAD3','PAD4','邀请玩家');selectID(nil);searchOnly('PAD4')
     end
     selectID(10);expect('PAD3','PAD4','邀请玩家')
     local before=writes;tick();tick();assert(writes==before)
@@ -2427,10 +2451,10 @@ do
     click('PAD3');browser:Hide();disabled();focus=false;browser:Show();expect('PAD3','PAD4','密语队长')
     assert(unsafe==0);print('PASS: native whisper releases X/Y and leaves B and LT/RT untouched for either finder position')
     style='Shapes';event('GAME_PAD_ACTIVE_CHANGED',true);expect('PAD3','PAD4','密语队长')
-    click('PAD4');disabled();assert(refreshes==1 and not listener.scripts.OnUpdate)
+    click('PAD4');disabled();assert(refreshes==3 and not listener.scripts.OnUpdate)
     browser.searching=false;selectID(10);style='Reverse';event('GAME_PAD_CONFIGS_CHANGED')
     expect('PAD4','PAD3','邀请玩家');click('PAD4');assert(#invites==2)
-    click('PAD3');disabled();assert(refreshes==2)
+    selectID(nil);searchOnly('PAD3');click('PAD3');disabled();assert(refreshes==4)
     print('PASS: finder X invokes solo invite or opens one leader whisper, Y routes to native search; Letters, Shapes, Reverse and held buttons')
 
     browser.searching=false;style='Letters';selectID(10)
@@ -2441,13 +2465,13 @@ do
     can=false;click('PAD3');can=true;full=true;click('PAD3');full=false
     browser.GroupInviteButton.disabled=true;click('PAD3');browser.GroupInviteButton.disabled=false
     assert(#invites==2 and #tells==numTells and unsafe==0)
-    results[21].isDelisted=true;click('PAD3');disabled();assert(#invites==2)
+    results[21].isDelisted=true;click('PAD3');searchOnly('PAD4');assert(#invites==2)
     selectID(10);menu=true;tick();disabled();menu=false;tick();expect('PAD3','PAD4','邀请玩家')
     parent.selectedTab=1;browser:Hide();disabled();owner.scripts.OnClick(owner,'LeftButton',true);assert(#invites==2)
     parent.selectedTab=2;browser:Show();expect('PAD3','PAD4','邀请玩家')
     combat=true;driver(owner,'combat');event('PLAYER_REGEN_DISABLED');disabled()
     combat=false;event('PLAYER_REGEN_ENABLED');expect('PAD3','PAD4','邀请玩家')
-    selectID(nil);disabled();fail=true;selectID(10);assert(not next(mapped) and not hint:GetText():find('邀请玩家'))
+    selectID(nil);searchOnly('PAD4');fail=true;selectID(10);assert(not next(mapped) and not hint:GetText():find('邀请玩家'))
     before=writes;tick();tick();assert(writes==before)
     fail=false;selectID(nil);selectID(10);expect('PAD3','PAD4','邀请玩家')
     event('PLAYER_LEAVING_WORLD');disabled();assert(not next(padBinds) and not binding and clears>0 and unsafe==0)
