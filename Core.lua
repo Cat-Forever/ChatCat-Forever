@@ -2,7 +2,7 @@
 -- so upgrading doesn't need to touch the user's WTF folder.
 local packageName, addon = ...
 local L = addon.L
-addon.VERSION = '1.0.0.61'
+addon.VERSION = '1.0.0.63'
 addon.art = 'Interface\\AddOns\\' .. packageName .. '\\Textures\\'
 local host = CreateFrame('Frame')
 local function preferences()
@@ -98,7 +98,7 @@ local function tick(_, seconds)
     if addon.preview then return end
     if addon.settingsWindow and addon.settingsWindow:IsShown() then return end
     if addon.Links and addon.Links.IsOpen() then return end
-    if not addon.db.autoOpen or (InCombatLockdown and InCombatLockdown()) then
+    if not addon.db.autoOpen or (InCombatLockdown and InCombatLockdown()) or (SettingsPanel and SettingsPanel:IsVisible()) then
         if addon.wheel:IsShown() then addon.HideWheel() end
         return
     end
@@ -118,10 +118,19 @@ function addon.SetAutoOpen(on)
     delay = 0
     if on then tick(host, 0) else addon.HideWheel() end
 end
+local function registerSettings(frame, event, name)
+    if event == 'ADDON_LOADED' and not (name and name:match('^Blizzard_Settings')) then return end
+    frame:UnregisterEvent(event)
+    addon.RegisterSettings()
+    if not addon.settingsCategory then frame:RegisterEvent('ADDON_LOADED') end
+end
+
 host:RegisterEvent('ADDON_LOADED')
 host:SetScript('OnEvent', function(frame, _, name)
     if name ~= packageName then return end
     frame:UnregisterEvent('ADDON_LOADED')
+    frame:SetScript('OnEvent', registerSettings)
+    frame:RegisterEvent('PLAYER_LOGIN')
     addon.db = preferences()
     addon.SetLanguage(addon.db.language)
     addon.Whispers.Listen()
@@ -129,7 +138,6 @@ host:SetScript('OnEvent', function(frame, _, name)
     addon.InitializeWheel()
     host:SetScript('OnUpdate', tick)
     addon.InitializeMinimap()
-    addon.InitializeOptions()
     addon.Browse.WatchFriends()
 end)
 

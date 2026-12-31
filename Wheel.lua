@@ -1077,7 +1077,6 @@ local function makePreviewHandle()
         local db = addon.db
         db.placement, db.x, db.y = 'CUSTOM', x, y
         place()
-        addon.RefreshOptions()
     end)
 end
 function addon.InitializeWheel()

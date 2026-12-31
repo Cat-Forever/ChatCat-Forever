@@ -212,6 +212,7 @@ local function sender(frame, count, rank)
 end
 
 function B.MenuOpen()
+    if SettingsPanel and SettingsPanel:IsVisible() then return true end
     local manager = query(Menu and Menu.GetManager)
     return manager and query(manager.IsAnyMenuOpen, manager)
 end

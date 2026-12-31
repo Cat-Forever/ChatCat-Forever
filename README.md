@@ -4,7 +4,7 @@
 
 ChatCat 是《魔兽世界：无限》的手柄聊天插件。你可以用右摇杆切换频道、翻看聊天记录，用十字键编辑草稿，也能从好友列表和队伍浏览器直接密语或邀请玩家。界面支持简体中文和英文，默认跟随客户端，也可在设置中手动切换。
 
-**当前版本：`1.0.0.61`** · [English quick start](#english-quick-start) · [安装与更新](#安装与更新) · [按键速查](#按键速查) · [聊天链接](#聊天链接) · [聊天浏览](#聊天浏览) · [好友和队伍浏览器](#好友和队伍浏览器)
+**当前版本：`1.0.0.63`** · [English quick start](#english-quick-start) · [安装与更新](#安装与更新) · [按键速查](#按键速查) · [聊天链接](#聊天链接) · [聊天浏览](#聊天浏览) · [好友和队伍浏览器](#好友和队伍浏览器)
 
 ## 安装与更新
 
@@ -53,7 +53,7 @@ ChatCat 是《魔兽世界：无限》的手柄聊天插件。你可以用右摇
 
 ### 常用页与自定义项
 
-在常用页按**十字键左**，或打开 **ChatCat 设置 → 常用项**，可以分别设置正左、左上、右上、正右四格。每格名称最多 5 个字，内容最多 255 字节。配置由同一游戏账号的角色共享。要移除一格，点「清除」后保存。
+在常用页按**十字键左**，或打开 **ChatCat 设置 → 自定义常用项**，可以分别设置正左、左上、右上、正右四格。每格名称最多 5 个字，内容最多 255 字节。配置由同一游戏账号的角色共享。要移除一格，点「清除」后保存。
 
 **「启用聊天链接」默认勾选。** 取消勾选后会多出「正上」一行，可设置第五个常用项。点击「保存常用项」或「保存并预览常用页」后生效。关闭时停止收集新链接，已有记录保留。
 
@@ -119,21 +119,22 @@ ChatCat 是《魔兽世界：无限》的手柄聊天插件。你可以用右摇
 
 ## 界面与设置
 
-非战斗时点击小地图上的蓝猫图标，或打开 **游戏设置 → 插件 → ChatCat → 打开轮盘设置**。也可以在常用页按 **十字键左** 直接进入常用项设置。窗口使用游戏原生头像框、任务列表底图和按键提示，不需要安装 ControllerCompanion。
+打开 **游戏菜单 → 选项 → 插件**，用十字键在左侧选中 **ChatCat**，按 **A** 进入右侧设置。点击小地图上的蓝猫图标也能打开同一页。上下选行，A 切换开关，左右调整滑条或切换选项。常规设置即时生效。
 
-| 设置窗口（Xbox 布局） | 操作 |
+- **轮盘**：取消「跟随原生轮盘布局和配色」后，可单独调整大小、不透明度、颜色和位置。选「预览聊天轮盘」可试用右摇杆或拖动轮盘中心，按 B 退出。预览不会发送消息。列表下方也可重置轮盘、小地图图标和常用项窗口的位置。
+- **语言**：在「轮盘语言」切换「跟随客户端」「English」「中文」。选择按账号保存，不修改频道目标、角色名、草稿和自定义常用项。
+- **常用项**：非战斗时，选「自定义常用项」或在轮盘常用页按 **十字键左**，直接打开单页编辑器。以下操作适用于编辑器：
+
+| 常用项编辑器（Xbox 布局） | 操作 |
 | --- | --- |
 | 十字键上下 / 右摇杆上下 | 选择上一行或下一行，自动跳过锁定项 |
-| 十字键左右 | 调整数值或选项；在常用项中切换列 |
+| 十字键左右 | 切换列 |
 | A | 切换勾选、按下按钮或开始编辑。文字用键盘输入，再按 A 或 B 结束编辑 |
-| LB / RB | 切到常规设置 / 常用页，保留未保存的内容 |
 | LT / RT | 跳到上一组 / 下一组 |
-| B | 退出预览、返回常规设置或关闭窗口 |
+| B | 结束输入、退出预览或直接关闭编辑器 |
 
-常规设置即时生效。常用项要按「保存常用项」或「保存并预览常用页」才会写入。取消、关闭窗口或进入战斗会放弃未保存的常用项修改。
+常用项要按「保存常用项」或「保存并预览常用页」才会写入。取消、关闭窗口或进入战斗会放弃未保存的常用项修改。
 
-- **语言**：在「常规设置」第一行切换「跟随客户端」「English」「中文」，即时生效，账号共享。默认中文客户端使用简体中文，其他客户端使用英文。切换语言不修改频道目标、角色名、草稿和自定义常用项。
-- **轮盘**：默认跟随原生主轮盘的位置、大小和配色。取消「跟随原生主轮盘的位置、大小和配色」后，可拖动预览轮盘，调整缩放、不透明度和选中颜色。
 - **样式**：频道、常用和密语共用原生八格轮盘，每格 45°。缺少绘制接口时使用插件自带的备用贴图。
 - **提示条**：聊天浏览、好友和队伍浏览器沿用原生背包底部的提示样式。姓名与操作分两行居中，按键图标跟随游戏识别的手柄布局。
 
@@ -141,8 +142,9 @@ ChatCat 是《魔兽世界：无限》的手柄聊天插件。你可以用右摇
 
 Copy `ChatCat.toc`, all ten top-level `.lua` files, `LICENSE-ControllerCompanion.txt` and the `Textures` folder into `_forever_/Interface/AddOns/ChatCat/`. Enable ChatCat and open the chat input outside combat.
 
-- **Settings:** Click the minimap cat outside combat, or press D-pad left on Favorites. Use LB / RB for tabs, LT / RT for groups, the D-pad or right stick to move, left/right to adjust or select a field, A to activate and B to go back. Type with a keyboard. Save favorites before closing.
-- **Language:** The first row of General cycles through Auto, English and Chinese. On a Chinese client, click **语言：跟随客户端** once for English. Your choice applies immediately and is saved for the account.
+- **Settings:** In **Game Menu → Options → AddOns**, select **ChatCat** with the D-pad and press **A** to focus the right pane. The minimap cat opens the same page. Use A for toggles and left/right for sliders and choices. Choose **Preview chat wheel** to try the wheel and press B to exit.
+- **Editor:** Outside combat, choose **Customize Favorites** or press D-pad left on Favorites. Use LT / RT for groups, the D-pad or right stick to move, left/right to select a field, A to activate and B to close. Type with a keyboard. Save favorites before closing.
+- **Language:** Set **Wheel language** (轮盘语言) to Auto, English or Chinese. Your choice applies immediately and is saved for the account.
 - **Wheel:** Point the right stick at an item, then release to select. Press **LB** or **RB** to switch between Channels and Favorites. Point down on Channels for the seven most recent whisper contacts, then down again to go back.
 - **Favorites:** Up opens Chat Links by default. Uncheck **Enable Chat Links** in Favorites settings to customize a fifth slot (Up), then save. This pauses collection without clearing link history. Re-enabling Chat Links hides your saved top favorite without deleting it. The bottom three slots are Follow (lower left), Reload (down) and Roll (lower right).
 - **Chat Links:** Adapted from ControllerCompanion, no separate installation needed. Use LB / RB for tabs, A to choose a destination, X to try on items, Y to filter public channels and B to go back. Inserting adds to the current draft; sending shares just the link. Clear the saved history in Favorites settings.

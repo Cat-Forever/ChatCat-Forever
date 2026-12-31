@@ -6,7 +6,7 @@ local function loadClient(locale, saved)
         GamepadChatWheelDB=saved,CreateFrame=function()return host end},{__index=_G})
     env._G=env
     local function noop()end
-    local app={InitializeMinimap=noop,InitializeOptions=noop,Browse={WatchFriends=noop},
+    local app={InitializeMinimap=noop,Browse={WatchFriends=noop},
         InitializeWheel=function()assert(saved.language)end}
     for _,file in ipairs({'Locale.lua','Core.lua'}) do
         setfenv(assert(loadfile(file)),env)(addonName,app)

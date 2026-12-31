@@ -95,7 +95,7 @@ function methods:AddMaskTexture(t)
 end
 function methods:SetEnabled(v) self.enabled=v end
 function methods:IsEnabled() return self.enabled~=false end
-function methods:EnableGamePadButton(v) assert(not v or self==ChatCatSettings);self.buttons=v end
+function methods:EnableGamePadButton(v) assert(not v or self==ChatCatSettings or self==ChatCatPreviewBack);self.buttons=v end
 function methods:EnableGamePadStick(v)self.stickEnabled=v end
 function methods:SetPropagateKeyboardInput(v)self.propagate=v end
 function methods:GetPropagateKeyboardInput()return self.propagate end
@@ -249,6 +249,7 @@ end
 for _,f in ipairs(frames) do
     if f.events.ADDON_LOADED then f.scripts.OnEvent(f,'ADDON_LOADED',addonName) end
 end
+local menu=assert(loadfile('tests/menu.lua'))(addon,frames[1],widget)
 assert(addon.db.exclusiveR3==nil and addon.SetExclusiveR3==nil)
 do
     local items,count=addon.Favorites.List()
@@ -258,11 +259,11 @@ do
     for slot=4,6 do assert(not addon.db.favorites[slot]) end
     assert(addon.Favorites.Save({}))
 end
-addon.ShowVoiceWheelGUI(); addon.settingsWindow:Hide()
+addon.OpenFavoriteSettings(); addon.settingsWindow:Hide()
 do
     local prefix=('Interface/AddOns/'..addonName..'/Textures/'):gsub('/','\\')
     assert(addon.db==GamepadChatWheelDB)
-    assert(_G[addonName..'RecoveryLauncher'].name==addonName)
+    assert(addon.settingsCategory and not _G[addonName..'RecoveryLauncher'])
     assert(addon.minimapButton.brandIcon.texture==prefix..'chatcat_minimap.tga')
     local settings=addon.settingsWindow
     assert(settings.template=='PortraitFrameTemplate' and settings.title==addonName)
@@ -612,14 +613,14 @@ assert(saved.pins[1]=='旧固定好友' and saved.pins[2]=='伙伴#2468' and sav
 for _,v in ipairs(saved.recent) do assert(v~='never-save-message-body' and v~='AccountName') end
 local function button(part)
     for _,f in ipairs(frames) do
-        if f.text and f.text:find(part,1,true) and f.scripts.OnClick then return f end
+        if type(f.text)=='string' and f.text:find(part,1,true) and f.scripts.OnClick then return f end
     end
     error('missing button '..part)
 end
 local function click(part) local b=button(part);assert(b.enabled~=false);b.scripts.OnClick(b) end
-addon.ShowVoiceWheelGUI()
+addon.OpenFavoriteSettings()
 assert(not pcall(button,'密语好友') and not _G[addonName..'FriendFilter'])
-assert(button('常用项  0/4').width==255)
+assert(ChatCatFavoritesPane:IsVisible() and not pcall(button,'返回常规设置'))
 poll();assert(not w.shown and not binding and not next(shoulders.bindings))
 addon.settingsWindow:Hide()
 poll();assert(w.shown and binding==guard and edit.text=='组队来人' and binds==2 and clears==1 and pingCount==0)
@@ -1550,18 +1551,18 @@ do
     local pane=addon.settingsWindow
     local prefs=addon.db
     assert(not pane.shown and prefs==GamepadChatWheelDB)
-    mini.scripts.OnMouseDown(mini,'LeftButton');mini.scripts.OnClick(mini,'LeftButton');assert(pane.shown)
-    mini.scripts.OnMouseDown(mini,'LeftButton');mini.scripts.OnClick(mini,'LeftButton');assert(not pane.shown)
+    mini.scripts.OnMouseDown(mini,'LeftButton');mini.scripts.OnClick(mini,'LeftButton')
+    assert(menu.opened==1 and not pane.shown)
     Minimap.cx,Minimap.cy=120,160
     mini.scripts.OnDragStart(mini);mini.scripts.OnUpdate(mini);mini.scripts.OnDragStop(mini)
     mini.scripts.OnClick(mini,'LeftButton')
-    assert(not pane.shown and not mini.scripts.OnUpdate and near(prefs.minimapAngle,0))
+    assert(menu.opened==1 and not pane.shown and not mini.scripts.OnUpdate and near(prefs.minimapAngle,0))
     assert(near(mini.point[4],93) and near(mini.point[5],0))
-    addon.OpenSettings();click('恢复小地图图标');assert(prefs.minimapAngle==225)
-    local scale=_G[addonName..'Range_scale'];local ratio=prefs.scale
-    prefs.nativeLayout=true;addon.RefreshOptions();scale.scripts.OnValueChanged(scale,130);assert(prefs.scale==ratio)
-    prefs.nativeLayout=false;addon.RefreshOptions();scale.scripts.OnValueChanged(scale,130);assert(prefs.scale==1.3)
-    click('显示 / 隐藏轮盘预览');assert(addon.preview and not binding and w.shown)
+    menu[4].click();assert(prefs.minimapAngle==225)
+    local scale=menu.rows.CHATCAT_SCALE
+    menu.rows.CHATCAT_NATIVELAYOUT.set(true);assert(not scale.enabled())
+    menu.rows.CHATCAT_NATIVELAYOUT.set(false);scale.set(130);assert(prefs.scale==1.3)
+    menu[2].click();assert(addon.preview and not binding and w.shown and not pane.shown)
     w.cx,w.cy=UIParent.cx*UIParent.scale/w.scale,UIParent.cy*UIParent.scale/w.scale
     local handle=w.dragHub
     handle.scripts.OnDragStart(handle);mx,my=240,120;handle.scripts.OnUpdate(handle);handle.scripts.OnDragStop(handle)
@@ -1569,13 +1570,13 @@ do
     assert(not handle.scripts.OnUpdate and near(w.point[4]*w.scale,100))
     local follows,loads=calls.follow,calls.reload
     assert(not addon.ExecuteCommand('FOLLOW') and not addon.ExecuteCommand('RELOAD'))
-    pane:Hide();assert(not addon.preview and not w.shown)
+    ChatCatPreviewBack:Click();assert(not addon.preview and not w.shown and not ChatCatPreviewBack.shown)
     assert(not addon.ExecuteCommand('INVALID'))
     prefs.diagnosticNoCommands=true;assert(not addon.ExecuteCommand('RELOAD'));prefs.diagnosticNoCommands=false
     combat=true;assert(not addon.ExecuteCommand('FOLLOW'));combat=false
     assert(calls.follow==follows and calls.reload==loads and blockedWrites==0)
     GetCursorPosition=savedCursor
-    print('PASS: .36 minimap toggle, drag, reset, settings synchronization, preview position/closure and command restrictions')
+    print('PASS: minimap native shortcut, drag, reset, settings synchronization, preview position/closure and command restrictions')
 end
 
 
@@ -1601,7 +1602,7 @@ do
     local function save()click('保存常用项')end
     local function checkRoll(n,a,b) assert(#rolls==n and rolls[n][1]==a and rolls[n][2]==b)end
     assert(count()==0)
-    addon.ShowVoiceWheelGUI();click('常用项  0/4');row(8,'集合','我在门口');row(2,'骰子','/roll 1 20');row(7,'表情','/wave')
+    addon.OpenFavoriteSettings();row(8,'集合','我在门口');row(2,'骰子','/roll 1 20');row(7,'表情','/wave')
     row(3,'三','正右');save()
     assert(count()==4 and GamepadChatWheelDB.favorites[8].text=='我在门口')
     row(7,'','只填内容');row(2,'改名','/roll');save();assert(Q.List()[2].label=='骰子')
@@ -1609,7 +1610,7 @@ do
     row(7,'禁止','包含|cffff0000颜色');save();assert(Q.List()[7].text=='/wave')
     assert(not Q.Save({[8]={label='一个超长名称',text='不应保存'}}))
     assert(not Q.Save({[2]={label='长度',text=string.rep('你',86)}}))
-    click('取消并返回');click('常用项  4/4')
+    click('取消并关闭');assert(not addon.settingsWindow.shown);addon.OpenFavoriteSettings()
     assert(_G[addonName..'Favorite2Text']:GetText()=='/roll 1 20')
     click('保存并预览常用页');assert(addon.preview and label('常用页') and not label('常用命令'))
     checkArtwork({'commands_links','commands_favorite','commands_favorite','commands_roll','commands_reload','commands_follow','commands_favorite','commands_favorite'})
@@ -1634,7 +1635,7 @@ do
     RandomRoll=nil;choose(-45);assert(calls.error:find('掷骰子'));checkPageDots(2)
     RandomRoll=function()rolls[#rolls+1]={1,100};error('refused')end;choose(-45);assert(#rolls==4)
     combat=true;assert(not addon.ExecuteCommand('ROLL'));combat=false;assert(#rolls==4);checkPageDots(2)
-    addon.ShowVoiceWheelGUI();click('常用项  1/4');addon.PreviewFavorites();clearRow(8);save();assert(count()==0)
+    addon.OpenFavoriteSettings();addon.PreviewFavorites();clearRow(8);save();assert(count()==0)
     checkArtwork(fixedIcons)
     assert(sent==0);addon.settingsWindow:Hide();addon.HideWheel();RandomRoll,SendChatMessage=oldRoll,oldSend
     print('PASS: .37 favorites page, physical directions, roll ranges, no repeat/auto-send, safe draft handling, settings persistence and validation, live refresh, cancellation, preview, combat')
@@ -1692,17 +1693,17 @@ do
     end
     addon.db.favorites={ [1]=addon.db.favorites[1],[8]={label='集合',text='来门口'},[2]={label='骰子',text='/roll'},[7]={label='招手',text='/wave'} }
     assert(not saved(8).direct and not saved(7).direct and saved(2).action=='ROLL')
-    addon.ShowVoiceWheelGUI();click('常用项  3/4')
+    addon.OpenFavoriteSettings()
     assert(not check(8):GetChecked() and not check(7):GetChecked())
     assert(check(2):GetChecked() and not check(2).enabled)
     input(2,'改为普通文字');assert(not check(2):GetChecked() and check(2).enabled)
     for _,action in ipairs({'/random 20','/roll 1 10','/follow','/reload','/reloadui'}) do
         input(2,action);assert(check(2):GetChecked() and not check(2).enabled)
     end
-    input(2,'/roll');set(8,true);click('取消并返回');click('常用项  3/4');assert(not check(8):GetChecked())
+    input(2,'/roll');set(8,true);click('取消并关闭');addon.OpenFavoriteSettings();assert(not check(8):GetChecked())
     set(8,true);click('保存常用项');assert(saved(8).direct and not saved(7).direct and not saved(2).direct)
-    click('返回常规设置');click('常用项  3/4');assert(check(8):GetChecked() and not check(7):GetChecked())
-    clearRow(8);assert(not check(8):GetChecked());click('取消并返回');click('常用项  3/4')
+    addon.settingsWindow:Hide();addon.OpenFavoriteSettings();assert(check(8):GetChecked() and not check(7):GetChecked())
+    clearRow(8);assert(not check(8):GetChecked());click('取消并关闭');addon.OpenFavoriteSettings()
     assert(check(8):GetChecked());set(7,true);click('保存并预览常用页')
     choose(135);choose(45);choose(180);assert(#messages==0 and #commands==0 and rolls==0)
     addon.settingsWindow:Hide();r3=false;edit.focused=true;edit.kind='PARTY';edit.languageID=7
@@ -1769,10 +1770,10 @@ do
     GameTooltip={SetOwner=function()end,AddLine=function(_,s)labels[#labels+1]=s end,Show=function()end}
     assert(addon.db.language=='AUTO' and addon.locale=='zhCN')
     channels={9,'大脚世界频道',false,7,'综合 - 铁炉堡',false,5,'交易 - 城市',false,3,'寻求组队',false}
-    addon.ShowVoiceWheelGUI();click('显示 / 隐藏轮盘预览');assert(label('聊天频道'))
-    click('语言：跟随客户端')
+    menu[2].click();assert(label('聊天频道'))
+    menu.rows.CHATCAT_LANGUAGE.set(2)
     assert(addon.db.language=='enUS' and addon.locale=='enUS' and GamepadChatWheelDB.language=='enUS')
-    assert(button('Open wheel settings') and button('Favorites  0/4') and button('Default gold'))
+    assert(menu[2].text()=='Preview chat wheel' and menu.rows.CHATCAT_THEME.options.format(1)=='Default gold')
     for _,name in ipairs({'Chat Channels','Say','Party','Raid','Guild','Whisper','Trade','LFG','BigFoot\nWorld','R3 Browse'}) do
         assert(label(name),name)
     end
@@ -1785,23 +1786,23 @@ do
     channels[6]=true;fire('CHANNEL_UI_UPDATE')
     local ok,err=addon.ApplyChannel(8,target);assert(not ok and err=='General is unavailable right now.')
     addon.Notify(err);assert(calls.error=='ChatCat: '..err)
-    addon.minimapButton.scripts.OnEnter(addon.minimapButton);assert(labels[2]:find('Click to toggle settings'))
+    addon.minimapButton.scripts.OnEnter(addon.minimapButton);assert(labels[2]:find('Click to open ChatCat'))
     choose(-90);assert(label('Whispers') and label('Back') and not label('LB') and not label('RB'))
     stick(90);assert(label('Recent #1'));stick(0,0);choose(-90)
-    click('Favorites  0/4');assert(ChatCatFavoritesPane.shown and button('Back to General'))
+    addon.OpenFavoriteSettings();assert(ChatCatFavoritesPane:IsVisible() and not ChatCatPreviewBack.shown)
     local valid,why=addon.Favorites.Save({[8]={label='TooLong',text='message'}})
     assert(not valid and why=='Upper left: Names can have up to 5 characters.')
     ChatCatFavorite8Name:SetText('Party');ChatCatFavorite8Text:SetText('集合')
     click('Save and Preview');assert(label('Favorites') and label('Reload') and label('Follow') and label('Roll'))
     assert(label('← Settings'));stick(135);assert(label('Append to draft') and label('集合'));stick(0,0)
-    click('Back to General');click('Language: English')
+    menu.rows.CHATCAT_LANGUAGE.set(3)
     assert(addon.db.language=='zhCN' and label('常用页') and label('Party') and label('跟随'))
-    assert(addon.Favorites.List()[8].text=='集合' and button('常用项  1/4'))
+    assert(addon.Favorites.List()[8].text=='集合' and button('保存常用项'))
     GetLocale=function()return 'enUS' end
     channels={6,'General - Stormwind City',false,4,'Trade - City',false,8,'Looking For Group',false}
     addon.ShowWheel(nil,true);assert(label('聊天频道') and label('综合'))
     for i,id in ipairs({4,8,6})do assert(addon.ApplyChannel(i+5,target) and target.target==id)end
-    click('语言：中文');assert(addon.db.language=='AUTO' and label('Chat Channels') and button('Language: Auto'))
+    menu.rows.CHATCAT_LANGUAGE.set(1);assert(addon.db.language=='AUTO' and label('Chat Channels') and button('Save Favorites'))
     GetLocale,GameTooltip,channels=previous,oldTooltip,oldChannels
     addon.SetLanguage('AUTO');assert(label('聊天频道'));addon.settingsWindow:Hide();addon.Favorites.Save({})
     print('PASS: instant UI language switch, translated wheel, shortcuts, errors, options and tooltip, bilingual channel resolution and unchanged favorite text')
@@ -2490,3 +2491,4 @@ assert(loadfile('tests/radial.lua'))(addonName,addon)
 assert(loadfile('tests/links.lua'))(addon,methods,frames,edit,choose,poll,page,click,widget,calls,
     function() return binding or next(shoulders.bindings) or next(shortcuts.keys) end,button,stick,label,clearRow)
 assert(loadfile('tests/settings.lua'))(addon,frames,edit,poll,button,stick,widget)
+menu.test()

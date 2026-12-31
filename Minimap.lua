@@ -72,7 +72,7 @@ function app.InitializeMinimap()
     icon:SetScript('OnDragStop', stop)
     icon:SetScript('OnHide', function() stop(); dismiss() end)
     icon:SetScript('OnClick', function()
-        if not dragging and not swallowClick then app.ToggleVoiceWheelGUI() end
+        if not dragging and not swallowClick then app.OpenSettings() end
     end)
     orbit()
 end
