@@ -2,9 +2,9 @@
 
 # ChatCat
 
-ChatCat 是《魔兽世界：无限》的手柄聊天插件。你可以用右摇杆切换频道、翻看聊天记录，用十字键编辑草稿，也能从好友列表和队伍浏览器直接密语或邀请玩家。界面支持简体中文和英文，默认跟随客户端，也可在设置中手动切换。
+ChatCat 是《魔兽世界：无限》的手柄聊天插件。你可以用右摇杆切换频道、翻看聊天记录，用十字键编辑草稿，也能从好友列表和队伍浏览器直接密语或邀请玩家。界面自动跟随客户端语言：简体和繁体中文客户端显示简体中文，其他客户端显示英文。
 
-**当前版本：`1.0.0.63`** · [English quick start](#english-quick-start) · [安装与更新](#安装与更新) · [按键速查](#按键速查) · [聊天链接](#聊天链接) · [聊天浏览](#聊天浏览) · [好友和队伍浏览器](#好友和队伍浏览器)
+**当前版本：`1.0.0.64`** · [English quick start](#english-quick-start) · [安装与更新](#安装与更新) · [按键速查](#按键速查) · [聊天链接](#聊天链接) · [聊天浏览](#聊天浏览) · [好友和队伍浏览器](#好友和队伍浏览器)
 
 ## 安装与更新
 
@@ -71,7 +71,7 @@ ChatCat 是《魔兽世界：无限》的手柄聊天插件。你可以用右摇
 
 ## 聊天链接
 
-打开聊天框 → 按 **LB / RB** 进入常用页 → 右摇杆指向正上方「聊天链接」并回中。此功能改编自 **ControllerCompanion**，不需要安装原插件。窗口沿用 ChatCat 的语言设置。
+打开聊天框 → 按 **LB / RB** 进入常用页 → 右摇杆指向正上方「聊天链接」并回中。此功能改编自 **ControllerCompanion**，不需要安装原插件。窗口语言跟随客户端。
 
 - **LB / RB** 切换聊天、物品、任务、专业、拾取、制作六个分类。十字键上下选择、左右翻页，右摇杆上下滚动。
 - 选中装备后，链接物品和当前装备的提示框会根据可用空间并排、分列或上下排列。打开分享菜单时暂时隐藏提示框，返回后恢复。
@@ -122,7 +122,6 @@ ChatCat 是《魔兽世界：无限》的手柄聊天插件。你可以用右摇
 打开 **游戏菜单 → 选项 → 插件**，用十字键在左侧选中 **ChatCat**，按 **A** 进入右侧设置。点击小地图上的蓝猫图标也能打开同一页。上下选行，A 切换开关，左右调整滑条或切换选项。常规设置即时生效。
 
 - **轮盘**：取消「跟随原生轮盘布局和配色」后，可单独调整大小、不透明度、颜色和位置。选「预览聊天轮盘」可试用右摇杆或拖动轮盘中心，按 B 退出。预览不会发送消息。列表下方也可重置轮盘、小地图图标和常用项窗口的位置。
-- **语言**：在「轮盘语言」切换「跟随客户端」「English」「中文」。选择按账号保存，不修改频道目标、角色名、草稿和自定义常用项。
 - **常用项**：非战斗时，选「自定义常用项」或在轮盘常用页按 **十字键左**，直接打开单页编辑器。以下操作适用于编辑器：
 
 | 常用项编辑器（Xbox 布局） | 操作 |
@@ -144,7 +143,7 @@ Copy `ChatCat.toc`, all ten top-level `.lua` files, `LICENSE-ControllerCompanion
 
 - **Settings:** In **Game Menu → Options → AddOns**, select **ChatCat** with the D-pad and press **A** to focus the right pane. The minimap cat opens the same page. Use A for toggles and left/right for sliders and choices. Choose **Preview chat wheel** to try the wheel and press B to exit.
 - **Editor:** Outside combat, choose **Customize Favorites** or press D-pad left on Favorites. Use LT / RT for groups, the D-pad or right stick to move, left/right to select a field, A to activate and B to close. Type with a keyboard. Save favorites before closing.
-- **Language:** Set **Wheel language** (轮盘语言) to Auto, English or Chinese. Your choice applies immediately and is saved for the account.
+- **Language:** ChatCat follows the client locale. Chinese clients use Simplified Chinese; other clients use English.
 - **Wheel:** Point the right stick at an item, then release to select. Press **LB** or **RB** to switch between Channels and Favorites. Point down on Channels for the seven most recent whisper contacts, then down again to go back.
 - **Favorites:** Up opens Chat Links by default. Uncheck **Enable Chat Links** in Favorites settings to customize a fifth slot (Up), then save. This pauses collection without clearing link history. Re-enabling Chat Links hides your saved top favorite without deleting it. The bottom three slots are Follow (lower left), Reload (down) and Roll (lower right).
 - **Chat Links:** Adapted from ControllerCompanion, no separate installation needed. Use LB / RB for tabs, A to choose a destination, X to try on items, Y to filter public channels and B to go back. Inserting adds to the current draft; sending shares just the link. Clear the saved history in Favorites settings.

@@ -252,7 +252,6 @@ end
 -- Center the name and controls independently. The wider row sets the width;
 -- a long name must not push the buttons sideways or widen the bar by its sum.
 local function renderFooter(bar, who, actions, message)
-    bar.locale = addon.locale
     who = who or ""
     if bar.caption:GetText() ~= who then bar.caption:SetText(who) end
     local count, rowWidth = 0, 0
@@ -316,12 +315,6 @@ local directions = {
 }
 local function updateControls()
     if view and view.speaker and not view.hintTime then renderFooter(panel, view.speaker, directions) end
-end
-function B.RefreshLanguage()
-    if not view or not view.speaker then return end
-    if view.tag then view.speaker = L.BattleNet .. " · " .. view.tag end
-    view.hintTime = nil
-    updateControls()
 end
 local function feedback(v, text)
     if not v or view ~= v then return end
@@ -1239,7 +1232,7 @@ do
                 rendered = nil
             end
             if not bound and not current then return end
-            if rendered and plate.locale == addon.locale then return end
+            if rendered then return end
             rendered = {style=style, id=id, who=who, x=xTarget, y=yTarget}
             if bound then
                 local primary = xTarget and (current.solo and 'InvitePlayer' or 'WhisperLeader')
@@ -1436,7 +1429,7 @@ do
                 if not ok or not installed then failed = true; release() end
             end
             -- The idle tick only checks focus and layout, not the roster or icons.
-            if rendered == (bound or false) and plate.locale == addon.locale then return end
+            if rendered == (bound or false) then return end
             rendered = bound or false
             local who = current and current.who or L.Friend
             if bound and ready then

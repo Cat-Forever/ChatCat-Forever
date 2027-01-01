@@ -457,10 +457,9 @@ local function ShowBrowseFooter(x, y, style)
         browseFooter:EnableMouse(false)
     end
     local bar = browseFooter
-    if bar:IsShown() and bar.chat == chat and legend == native
-        and bar.locale == addon.locale and bar.style == style then return end
+    if bar:IsShown() and bar.chat == chat and legend == native and bar.style == style then return end
     HideBrowseFooter()
-    bar.chat, bar.locale, bar.style = chat, addon.locale, style
+    bar.chat, bar.style = chat, style
     bar:SetPrompts({{x, L.Latest}, {y, L.Target}, {R3_KEY, L.ExitBrowse}})
     bar:ClearAllPoints()
     bar:SetPoint('TOPLEFT', native or activeEditBox, native and 'TOPLEFT' or 'BOTTOMLEFT', 0, 0)

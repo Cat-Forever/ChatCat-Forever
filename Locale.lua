@@ -265,8 +265,6 @@ local strings = {
     ClearHistoryHelp = {"连续确认两次将立即清空链接记录，无法撤销。", "Confirm twice to permanently clear link history. This cannot be undone."},
     NativeHelp = {"取消勾选后，可单独调整轮盘大小、不透明度、颜色和位置。", "Turn this off to change the wheel size, opacity, color and position individually."},
     PreviewHelp = {"右摇杆试选，按返回结束预览。预览不会发送消息或执行命令。", "Try the right stick. Back ends preview. No messages or commands are sent."},
-    Language = {"轮盘语言", "Wheel language"},
-    Auto = {"跟随客户端", "Auto"},
     AutoOpen = {"聊天时自动打开轮盘", "Auto-open chat wheel"},
     MatchNative = {"跟随原生轮盘布局和配色", "Use default wheel layout"},
     FavoriteCount = {"常用项  %d/%d", "Favorites  %d/%d"},
@@ -289,25 +287,10 @@ local strings = {
     VersionHint = {"v%s    ·    拖动标题栏移动窗口", "v%s    ·    Drag the title bar to move this window"},
 }
 
--- Keep one table so every module sees a language change without a UI reload.
-local L = {}
-addon.L = L
-local function selectLocale(mode)
-    local locale = mode == 'AUTO' and (GetLocale and GetLocale() or 'zhCN') or mode
-    locale = (locale == 'zhCN' or locale == 'zhTW') and 'zhCN' or 'enUS'
-    if locale == addon.locale then return end
-    local column = locale == 'zhCN' and 1 or 2
-    for key, pair in pairs(strings) do L[key] = pair[column] end
-    addon.locale = locale
-end
-selectLocale('AUTO')
-
-function addon.SetLanguage(mode)
-    if mode ~= 'zhCN' and mode ~= 'enUS' then mode = 'AUTO' end
-    addon.db.language = mode
-    selectLocale(mode)
-    if addon.RefreshOptionText then addon.RefreshOptionText() end
-    if addon.RefreshWheel then addon.RefreshWheel() end
-    if addon.Browse and addon.Browse.RefreshLanguage then addon.Browse.RefreshLanguage() end
-    if addon.Links and addon.Links.RefreshLanguage then addon.Links.RefreshLanguage() end
-end
+-- Resolve once, before any module registers controls. Ignore old language overrides.
+local client = GetLocale and GetLocale() or 'zhCN'
+local chinese = client == 'zhCN' or client == 'zhTW'
+local column = chinese and 1 or 2
+addon.locale = chinese and 'zhCN' or 'enUS'
+addon.L = {}
+for key, pair in pairs(strings) do addon.L[key] = pair[column] end

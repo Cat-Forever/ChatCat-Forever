@@ -2,7 +2,7 @@
 -- so upgrading doesn't need to touch the user's WTF folder.
 local packageName, addon = ...
 local L = addon.L
-addon.VERSION = '1.0.0.63'
+addon.VERSION = '1.0.0.64'
 addon.art = 'Interface\\AddOns\\' .. packageName .. '\\Textures\\'
 local host = CreateFrame('Frame')
 local function preferences()
@@ -132,7 +132,6 @@ host:SetScript('OnEvent', function(frame, _, name)
     frame:SetScript('OnEvent', registerSettings)
     frame:RegisterEvent('PLAYER_LOGIN')
     addon.db = preferences()
-    addon.SetLanguage(addon.db.language)
     addon.Whispers.Listen()
     if addon.Links then addon.Links.Listen() end
     addon.InitializeWheel()

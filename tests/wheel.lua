@@ -887,10 +887,6 @@ do
         assert(frames[oldFrames+4+i].text.text==text)
     end
     InputDeviceIconSetManager=oldIconManager
-    addon.SetLanguage('enUS')
-    assert(frames[oldFrames+5].text.text=='X Latest' and frames[oldFrames+6].text.text=='Y Nearby target')
-    assert(frames[oldFrames+7].text.text=='R3 Exit browse')
-    addon.SetLanguage('AUTO')
     local mark,bar=frames[oldFrames+1],frames[oldFrames+2]
     local arrow=mark.textures[1]
     assert(#mark.textures==1 and arrow.atlas=='gamepad-largecursor-white' and arrow.color[1]==1)
@@ -1170,10 +1166,7 @@ do
             end
             assert(bar.prompts[1].point[4]==-(x-15)/2 and bar.width==x-15+20 and bar.height==64 and not bar.note.shown)
             local first,n=bar.prompts[1],#frames
-            addon.SetLanguage('enUS')
-            for i,caption in ipairs({'Whisper','Invite','Ignore','Report'})do assert(bar.prompts[i].text==caption)end
-            full=true;blocked();full=false;hint('Your group is full.')
-            addon.SetLanguage('AUTO');assert(first.text=='密语' and padLive() and B.Active());draft()
+            assert(first.text=='密语' and padLive() and B.Active());draft()
             full=true;blocked();full=false;hint('队伍已满')
             for _,p in ipairs(bar.prompts)do assert(not p.shown)end
             tick(42);assert(not bar.note.shown and first.shown and #frames==n and padLive())
@@ -1763,49 +1756,42 @@ do
     C_ChatInfo,C_BattleNet,BNet_GetBNetIDAccount,RandomRoll,IsSecureCmd=prevChat,prevBN,prevLookup,prevRoll,prevSecure
     print('PASS: .39 checked slash requests routed once to native SendText, unchecked and protected paths, channel/draft and cursor recovery')
 end
--- Change the live UI, never user text, channel routing or drafts.
+-- Client language is fixed at load; linked channels still use their actual names.
 do
-    local previous,oldTooltip,oldChannels=GetLocale,GameTooltip,channels
+    local oldTooltip,oldChannels=GameTooltip,channels
     local labels={}
     GameTooltip={SetOwner=function()end,AddLine=function(_,s)labels[#labels+1]=s end,Show=function()end}
-    assert(addon.db.language=='AUTO' and addon.locale=='zhCN')
+    assert(not addon.db.language and addon.locale=='zhCN')
     channels={9,'大脚世界频道',false,7,'综合 - 铁炉堡',false,5,'交易 - 城市',false,3,'寻求组队',false}
     menu[2].click();assert(label('聊天频道'))
-    menu.rows.CHATCAT_LANGUAGE.set(2)
-    assert(addon.db.language=='enUS' and addon.locale=='enUS' and GamepadChatWheelDB.language=='enUS')
-    assert(menu[2].text()=='Preview chat wheel' and menu.rows.CHATCAT_THEME.options.format(1)=='Default gold')
-    for _,name in ipairs({'Chat Channels','Say','Party','Raid','Guild','Whisper','Trade','LFG','BigFoot\nWorld','R3 Browse'}) do
+    assert(menu[2].text=='预览聊天轮盘' and menu.rows.CHATCAT_THEME.options.format(1)=='原生金色')
+    for _,name in ipairs({'说','队伍','团队','公会','密语','交易','寻求组队','大脚\n世界频道','R3 浏览'}) do
         assert(label(name),name)
     end
-    assert(not label('聊天频道') and label('LB') and label('RB'))
-    assert(label('↑ Delete') and label('↓ Clear'))
+    assert(label('LB') and label('RB') and label('↑ 删除') and label('↓ 清空'))
     local target={SetChatType=edit.SetChatType,SetChannelTarget=edit.SetChannelTarget}
     for i,id in ipairs({5,3,9})do assert(addon.ApplyChannel(i+5,target) and target.target==id)end
     channels[3]=true;fire('CHANNEL_UI_UPDATE')
-    assert(label('General') and not label('BigFoot') and addon.ApplyChannel(8,target) and target.target==7)
+    assert(label('综合') and not label('大脚') and addon.ApplyChannel(8,target) and target.target==7)
     channels[6]=true;fire('CHANNEL_UI_UPDATE')
-    local ok,err=addon.ApplyChannel(8,target);assert(not ok and err=='General is unavailable right now.')
-    addon.Notify(err);assert(calls.error=='ChatCat: '..err)
-    addon.minimapButton.scripts.OnEnter(addon.minimapButton);assert(labels[2]:find('Click to open ChatCat'))
-    choose(-90);assert(label('Whispers') and label('Back') and not label('LB') and not label('RB'))
-    stick(90);assert(label('Recent #1'));stick(0,0);choose(-90)
+    local ok,err=addon.ApplyChannel(8,target);assert(not ok and err=='当前无法使用「综合」频道')
+    addon.Notify(err);assert(calls.error=='ChatCat：'..err)
+    addon.minimapButton.scripts.OnEnter(addon.minimapButton);assert(labels[2]:find('点击打开游戏内的 ChatCat'))
+    choose(-90);assert(label('密语') and label('返回') and not label('LB') and not label('RB'))
+    stick(90);assert(label('最近第1位'));stick(0,0);choose(-90)
     addon.OpenFavoriteSettings();assert(ChatCatFavoritesPane:IsVisible() and not ChatCatPreviewBack.shown)
     local valid,why=addon.Favorites.Save({[8]={label='TooLong',text='message'}})
-    assert(not valid and why=='Upper left: Names can have up to 5 characters.')
+    assert(not valid and why=='左上：名称最多 5 个字')
     ChatCatFavorite8Name:SetText('Party');ChatCatFavorite8Text:SetText('集合')
-    click('Save and Preview');assert(label('Favorites') and label('Reload') and label('Follow') and label('Roll'))
-    assert(label('← Settings'));stick(135);assert(label('Append to draft') and label('集合'));stick(0,0)
-    menu.rows.CHATCAT_LANGUAGE.set(3)
-    assert(addon.db.language=='zhCN' and label('常用页') and label('Party') and label('跟随'))
-    assert(addon.Favorites.List()[8].text=='集合' and button('保存常用项'))
-    GetLocale=function()return 'enUS' end
+    click('保存并预览常用页');assert(label('常用页') and label('重载') and label('跟随') and label('Roll 点'))
+    assert(label('← 设置'));stick(135);assert(label('追加到草稿') and label('集合'));stick(0,0)
+    assert(label('Party') and addon.Favorites.List()[8].text=='集合' and button('保存常用项'))
     channels={6,'General - Stormwind City',false,4,'Trade - City',false,8,'Looking For Group',false}
     addon.ShowWheel(nil,true);assert(label('聊天频道') and label('综合'))
     for i,id in ipairs({4,8,6})do assert(addon.ApplyChannel(i+5,target) and target.target==id)end
-    menu.rows.CHATCAT_LANGUAGE.set(1);assert(addon.db.language=='AUTO' and label('Chat Channels') and button('Save Favorites'))
-    GetLocale,GameTooltip,channels=previous,oldTooltip,oldChannels
-    addon.SetLanguage('AUTO');assert(label('聊天频道'));addon.settingsWindow:Hide();addon.Favorites.Save({})
-    print('PASS: instant UI language switch, translated wheel, shortcuts, errors, options and tooltip, bilingual channel resolution and unchanged favorite text')
+    GameTooltip,channels=oldTooltip,oldChannels
+    addon.settingsWindow:Hide();addon.Favorites.Save({})
+    print('PASS: localized wheel, shortcuts, errors, options and tooltip, bilingual channel resolution and unchanged favorite text')
 end
 
 -- Browse custom tabs & stay in browse mode across LB/RB tab switches.
@@ -2433,9 +2419,6 @@ do
     end
     selectID(10);expect('PAD3','PAD4','邀请玩家')
     local before=writes;tick();tick();assert(writes==before)
-    finder.SetLanguage('enUS');tick()
-    assert(hint:GetText():find('Invite player') and hint:GetText():find('Search again') and writes==before)
-    finder.SetLanguage('AUTO');tick();expect('PAD3','PAD4','邀请玩家')
     key('PAD3',true);key('PAD3',true);assert(#invites==1 and invites[1]=='雾凇 山月')
     selectID(21);disabled();assert(#tells==0);held[base+2]=false;tick()
     expect('PAD3','PAD4','密语队长');click('PAD3')

@@ -10,18 +10,9 @@ local function updateCount()
     countLabel:SetText(L.FavoriteCount:format(count,capacity))
 end
 
--- Repaint static captions in place. Never rebuild the window or rewrite
--- user-entered text when changing languages.
-local captions = {}
 local function setCaption(item, key)
     if key == '' or key == addonName then item:SetText(key); return end
-    captions[item] = key
     item:SetText(key == 'VersionHint' and L[key]:format(addon.VERSION) or L[key])
-end
-function addon.RefreshOptionText()
-    for item, key in pairs(captions) do setCaption(item, key) end
-    updateCount()
-    if nav then nav.Refresh() end
 end
 local function at(widget, parent, x, y)
     widget:SetPoint('TOPLEFT', parent, 'TOPLEFT', x, y)
@@ -546,8 +537,10 @@ local function nativeSettings()
     local function manual() return not db.nativeLayout end
     local function field(key,label,default,get,set,options,lockedByLayout)
         local kind = options and Settings.VarType.Number or Settings.VarType.Boolean
+        -- Forever evaluates name callbacks during registration. Keep the setting
+        -- name plain: the native action bar also reads this registry before casting.
         local setting = Settings.RegisterProxySetting(category,'CHATCAT_'..key:upper(),kind,
-            function() return L[label] end,default,get,set)
+            L[label],default,get,set)
         if options then
             local row = Settings.CreateSlider(category,setting,options,lockedByLayout and L.NativeHelp or nil)
             if lockedByLayout and parent and row and row.SetParentInitializer then row:SetParentInitializer(parent,manual) end
@@ -577,7 +570,6 @@ local function nativeSettings()
     end
     -- Stepped choices keep left/right on the native slider instead of opening a dropdown.
     local function choice(key,label,names,values)
-        local language = key=='language'
         local function get()
             if not values then return db[key] end
             for i,v in ipairs(values) do if db[key]==v then return i end end
@@ -585,12 +577,11 @@ local function nativeSettings()
         end
         local function set(i)
             if not names[i] then return end
-            if language then addon.SetLanguage(values[i]); return end
             db[key] = values and values[i] or i
             addon.RefreshWheel()
         end
         local function format(i) return L[names[i]] or names[i] end
-        return field(key,label,1,get,set,slider(1,#names,1,format),not language)
+        return field(key,label,1,get,set,slider(1,#names,1,format),true)
     end
     field('autoOpen','AutoOpen',true,function() return db.autoOpen end,addon.SetAutoOpen)
     field('nativeLayout','MatchNative',true,function() return db.nativeLayout end,
@@ -605,10 +596,9 @@ local function nativeSettings()
     range('guiOpacity','SettingsOpacity',100,45,100,5,function()
         if window then window:SetAlpha(db.guiOpacity) end
     end)
-    choice('language','Language',{'Auto','English','中文'},{'AUTO','enUS','zhCN'})
     if layout and CreateSettingsButtonInitializer then
         local function action(key,run,tip)
-            layout:AddInitializer(CreateSettingsButtonInitializer('',function() return L[key] end,run,tip,false))
+            layout:AddInitializer(CreateSettingsButtonInitializer('',L[key],run,tip,false))
         end
         action('Customize',leaveSettings(addon.OpenFavoriteSettings))
         action('PreviewLabel',leaveSettings(previewWheel),L.PreviewHelp)

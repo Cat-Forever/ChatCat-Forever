@@ -82,7 +82,7 @@ local function FitTooltips(tips, count, leftRoom, rightRoom, height, overlayRoom
   return best
 end
 
--- Build once on first use, after ChatCat's language and saved data are ready.
+-- Build once on first use, after saved data is ready.
 function ns.BuildMenu()
   local HEIGHT = 594 -- as tall as the professions window
   local ROW_HEIGHT = 22
@@ -360,7 +360,7 @@ function ns.BuildMenu()
     tab.index = i
     tabs[i] = tab
   end
-  local function LayoutTabs()
+  do
     local total = 0
     for i,tab in ipairs(tabs) do
       tab.text:SetText(L['Links'..CATEGORIES[i]])
@@ -371,7 +371,6 @@ function ns.BuildMenu()
     local x = inset.portrait + 24
     x = x + math.max(0,(WIDTH - inset.right - 24 - x - total)/2)
     for _,tab in ipairs(tabs) do
-      tab:ClearAllPoints()
       tab:SetPoint('TOPLEFT', x, -TABS_TOP)
       x = x + tab:GetWidth()
     end
@@ -396,6 +395,7 @@ function ns.BuildMenu()
   local credit = menu:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
   credit:SetPoint('TOPRIGHT', list, 'BOTTOMRIGHT', -4, -12)
   credit:SetTextColor(0.94, 0.78, 0.44)
+  credit:SetText(L.LinksCredit)
 
   local footer = ns.CreatePromptBar(menu)
   footer:SetPoint("TOPRIGHT", menu, "BOTTOMRIGHT", 0, 0)
@@ -472,6 +472,7 @@ function ns.BuildMenu()
     tip:SetFrameStrata("TOOLTIP")
     tip.header = tip:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     tip.header:SetPoint("BOTTOMLEFT", tip, "TOPLEFT", 6, 2)
+    tip.header:SetText(L.LinksEquipped)
     compareTooltips[i] = tip
   end
 
@@ -901,6 +902,7 @@ function ns.BuildMenu()
 
   local pickerTitle = picker:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   pickerTitle:SetPoint("TOPLEFT", pickerInset.left, -pickerInset.top)
+  pickerTitle:SetText(L.LinksTarget)
   local pickerRows = {}
 
   local function LastTellTarget()
@@ -1413,16 +1415,4 @@ function ns.BuildMenu()
   ns.Show = OpenMenu
   ns.menu = menu
   ns.Rebuild = Rebuild
-  function ns.RefreshLanguage()
-    if menu.linksTitle then menu.linksTitle:SetText(L.ChatLinks)
-    elseif menu.SetTitle then menu:SetTitle(L.ChatLinks)
-    elseif menu.TitleContainer and menu.TitleContainer.TitleText then menu.TitleContainer.TitleText:SetText(L.ChatLinks) end
-    credit:SetText(L.LinksCredit)
-    pickerTitle:SetText(L.LinksTarget)
-    for _,tip in ipairs(compareTooltips) do tip.header:SetText(L.LinksEquipped) end
-    LayoutTabs()
-    if picker:IsShown() then ClosePicker() end
-    Rebuild()
-  end
-  ns.RefreshLanguage()
 end

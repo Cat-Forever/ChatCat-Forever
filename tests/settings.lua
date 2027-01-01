@@ -3,7 +3,6 @@
 local addon,frames,chat,poll,button,stick,widget=...
 local window,db=addon.settingsWindow,addon.db
 window:Hide()
-addon.SetLanguage('AUTO')
 db.autoOpen,db.nativeLayout,db.scale,db.theme=true,true,1,1
 assert(addon.Favorites.Save({[8]={label='骰子',text='/roll'}},true))
 local draft=chat.text
@@ -56,14 +55,14 @@ ChatCatFavorite7Text:SetText('到门口了');press(A);assert(not ChatCatFavorite
 press(R);press(A);assert(ChatCatFavorite7Direct:GetChecked())
 press(D);at(ChatCatFavorite8Text) -- locked Direct column
 press(R);assert(cursor.point[2].text=='清除');press(L);press(D);at(ChatCatFavorite2Text) -- hidden Up slot
-press(LB);press(RB);addon.SetLanguage('enUS');at(ChatCatFavorite2Text);press(LT);at(ChatCatEnableChatLinks)
+press(LB);press(RB);at(ChatCatFavorite2Text);press(LT);at(ChatCatEnableChatLinks)
 assert(ChatCatFavorite7Text:GetText()=='到门口了' and not db.favorites[7])
 press(A);assert(not ChatCatEnableChatLinks:GetChecked() and db.chatLinksEnabled)
 press(RT);press(D);press(D);at(ChatCatFavorite1Name)
-press(RT);at(button('Clear link history'))
+press(RT);at(button('清空链接记录'))
 local history=#addon.Links.GetLinks();assert(history>0)
 down(A);down(A);tick(.5);up(A);assert(#addon.Links.GetLinks()==history)
-press(RT);at(button('Save Favorites'));press(A)
+press(RT);at(button('保存常用项'));press(A)
 assert(not db.chatLinksEnabled and db.favorites[7].text=='到门口了' and db.favorites[7].direct)
 press(R);press(A);tick();assert(addon.preview);press(B);tick();assert(not addon.preview and ChatCatFavoritesPane.shown)
 press(B);assert(not ChatCatFavoritesPane:IsVisible() and not window.shown)
