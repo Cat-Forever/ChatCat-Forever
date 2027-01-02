@@ -4,6 +4,22 @@
 local _, addon = ...
 local ns, L = addon.Links, addon.L
 
+-- Controller input and focus handoff. Never alter propagation during combat.
+local function Pass(self, pass)
+  if not InCombatLockdown() and self:GetPropagateKeyboardInput() ~= pass then
+    self:SetPropagateKeyboardInput(pass)
+  end
+end
+
+-- A stick listener receives movement as well as camera events. Explicitly
+-- pass through each non-scroll event, even immediately after a camera event.
+local scrollSticks = { Right = true, RightStick = true, Camera = true, Look = true }
+function ns.PassStick(frame, stick, active)
+  local pass = not (active and scrollSticks[stick])
+  Pass(frame, pass)
+  return pass
+end
+
 local function mappedState()
   local api = C_GamePad
   if not api or not api.GetDeviceMappedState then return end
@@ -269,15 +285,15 @@ function ns.BuildMenu()
   -- Trigger navigation follows the horizontal order of visible game windows.
   local hasPad = false
 
-  local function WheelOpen()
-    return (GamepadRadial and GamepadRadial:IsShown()) or (addon.wheel and addon.wheel:IsShown())
+  local function OtherPanelOpen()
+    return (GamepadRadial and GamepadRadial:IsShown()) or addon.Browse.Active()
       or (_G.ControllerCompanionWheel and _G.ControllerCompanionWheel:IsShown())
       or (_G.ControllerCompanionLinksMenu and _G.ControllerCompanionLinksMenu:IsShown())
       or (GameMenuFrame and GameMenuFrame:IsVisible()) or addon.Browse.MenuOpen()
   end
 
   local function Active()
-    return menu:IsShown() and hasPad and not WheelOpen() and not InCombatLockdown()
+    return menu:IsShown() and hasPad and not OtherPanelOpen() and not InCombatLockdown()
   end
 
   local function FocusManager()
@@ -1152,6 +1168,7 @@ function ns.BuildMenu()
   end
 
   local function Handle(button)
+    if button == "PADLSTICK" then return false end
     if picker:IsShown() then
       return HandlePicker(button)
     end
@@ -1193,13 +1210,6 @@ function ns.BuildMenu()
     end
   end
 
-  -- Controller input and focus handoff. Never alter propagation during combat.
-  local function Pass(self, pass)
-    if not InCombatLockdown() and self:GetPropagateKeyboardInput() ~= pass then
-      self:SetPropagateKeyboardInput(pass)
-    end
-  end
-
   local function SetPad(on)
     if hasPad == on then
       return
@@ -1219,7 +1229,7 @@ function ns.BuildMenu()
       confirmHeld = true
     end
     if not hasPad then
-      local back = (button == "PADLTRIGGER" or button == "PADRTRIGGER") and not WheelOpen() and TakesBack(button)
+      local back = (button == "PADLTRIGGER" or button == "PADRTRIGGER") and not OtherPanelOpen() and TakesBack(button)
       Pass(self, not back)
       if back then
         SetPad(true)
@@ -1255,16 +1265,12 @@ function ns.BuildMenu()
     end
   end)
 
-  local SCROLL_STICKS = { Right = true, RightStick = true, Camera = true, Look = true }
-
   menu:SetScript("OnGamePadStick", function(self, stick)
-    if InCombatLockdown() then
-      return
-    end
-    Pass(self, not (Active() and SCROLL_STICKS[stick]))
+    return ns.PassStick(self, stick, Active())
   end)
 
-  menu:SetScript("OnGamePadButtonUp", function(_, button)
+  menu:SetScript("OnGamePadButtonUp", function(self, button)
+    if button == "PADLSTICK" then Pass(self, true); return end
     if button=="PAD1" then confirmHeld = false end
     if button == repeatButton then
       repeatButton = nil
@@ -1357,7 +1363,7 @@ function ns.BuildMenu()
 
   menu:SetScript("OnUpdate", function(_, elapsed)
     if InCombatLockdown() or not ns.box or not ns.box:HasFocus() or addon.GetActiveEditBox() ~= ns.box
-      or not addon.db.autoOpen or addon.preview or addon.db.diagnosticVisualOnly or addon.db.diagnosticNoCommands then
+      or not addon.db.autoOpen or addon.db.diagnosticVisualOnly or addon.db.diagnosticNoCommands then
       CloseMenu()
       return
     end

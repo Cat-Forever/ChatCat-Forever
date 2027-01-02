@@ -6,7 +6,7 @@ local function loadClient(locale, saved)
         GamepadChatWheelDB=saved,CreateFrame=function()return host end},{__index=_G})
     env._G=env
     local function noop()end
-    local app={InitializeMinimap=noop,Browse={WatchFriends=noop},InitializeWheel=noop}
+    local app={InitializeMinimap=noop,Browse={WatchFriends=noop},InitializeChat=noop}
     for _,file in ipairs({'Locale.lua','Core.lua','Commands.lua'}) do
         setfenv(assert(loadfile(file)),env)(addonName,app)
     end
@@ -38,10 +38,15 @@ for _,legacy in ipairs({'zhCN','enUS','AUTO','invalid'}) do
     local english=loadClient('enUS',db)
     assert(english.L.Channels=='Chat Channels' and english.L.Save=='Save Favorites')
     local ok,reason=english.Favorites.Save({[8]={label='TooLong',text='message'}})
-    assert(not ok and reason=='Upper left: Names can have up to 5 characters.')
+    assert(not ok and reason=='Item 2: Names can have up to 3 characters.')
     local chinese=loadClient('zhCN',db)
     assert(chinese.L.Channels=='聊天频道' and chinese.L.Save=='保存常用项')
-    assert(chinese.Favorites.List()[8].label=='Party' and db.favorites[8].text=='集合')
+    assert(chinese.Favorites.List()[8].label=='Par' and db.favorites[8].label=='Party')
+    assert(chinese.Favorites.Save(chinese.Favorites.List(), true))
+    assert(db.favorites[8].label=='Party' and db.favorites[8].text=='集合')
+    assert(not chinese.Favorites.Save({[8]={label='集合出发',text='集合'}}))
+    assert(chinese.Favorites.Save({[8]={label='集合了',text='集合'}}))
+    assert(db.favorites[8].label=='集合了')
 end
 
 local function placeholders(s)

@@ -38,12 +38,35 @@ local function position(dx, dy)
     local scale = window:GetScale()
     window:SetPoint('CENTER', UIParent, 'CENTER', s.guiX/scale, s.guiY/scale)
 end
-function addon.OpenFavoriteSettings()
+-- Overlay the editor like Chat Links. Never force chat to lose focus on
+-- entry: that tears down the native gamepad bindings and refreshes the HUD.
+-- Only an actual text field can borrow focus and need a return address.
+local origin
+local function captureChat(box)
+    local frame = addon.Browse.Frame()
+    if not frame or addon.GetActiveEditBox() ~= box then return end
+    local draft = box:GetText()
+    if (issecretvalue and issecretvalue(draft)) or type(draft) ~= 'string' then
+        addon.Notify(L.DraftUnreadable)
+        return
+    end
+    local kind = box:GetChatType()
+    local state = {box=box, frame=frame, owner=box.chatFrame, draft=draft, kind=kind,
+        cursor=box.GetCursorPosition and box:GetCursorPosition()}
+    if kind == 'WHISPER' or kind == 'BN_WHISPER' then state.tell = box:GetTellTarget() end
+    if kind == 'CHANNEL' then state.channel = box:GetChannelTarget() end
+    return state
+end
+function addon.OpenFavoriteSettings(box)
     if InCombatLockdown() then addon.Notify(L.Combat); return end
     if not window then createEditor() end
     if not window:IsShown() then
+        if box then
+            origin = captureChat(box)
+            if not origin then return end
+        end
         if skin.IsOpen() then skin.menu:Hide() end
-        addon.HideWheel()
+        addon.StopChat('pause')
         -- Reserve room for the external button bar on small displays.
         local w,h = UIParent:GetWidth(), UIParent:GetHeight()
         if w and h and w > 0 and h > 0 then
@@ -63,13 +86,13 @@ function addon.OpenSettings()
         return
     end
     if skin.IsOpen() then skin.menu:Hide() end
-    addon.HideWheel()
+    addon.StopChat('pause')
     Settings.OpenToCategory(category:GetID())
 end
 
 -- The settings window owns its cursor, not Blizzard's SmartNavigation focus.
 -- Every stop is a real mouse control; confirmation uses the same click handler.
-local pass = {PADFORWARD=true, PADSYSTEM=true, PADSOCIAL=true}
+local pass = {PADFORWARD=true, PADSYSTEM=true, PADSOCIAL=true, PADLSTICK=true}
 local vertical = {PADDUP=-1, PADDDOWN=1}
 local horizontal = {PADDLEFT=-1, PADDRIGHT=1}
 
@@ -81,6 +104,31 @@ local function inputAvailable()
         and not skin.IsOpen()
 end
 
+local function resumeChat(state)
+    if not state.borrowed or not inputAvailable() or not addon.db.autoOpen or addon.GetActiveEditBox()
+        or (GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()) then return end
+    local frame, box = state.frame, state.box
+    local dock = frame.isDocked and frame.dock
+    if box.chatFrame ~= state.owner or (dock and dock.selected ~= frame)
+        or (frame.IsVisible and not frame:IsVisible()) then return end
+    local draft = box:GetText()
+    if (issecretvalue and issecretvalue(draft)) or (draft ~= '' and draft ~= state.draft) then return end
+    -- Only after typing in an editor field: let the original edit box's
+    -- OnEditFocusGained handle activation. Don't call the chat controller,
+    -- choose a different box, or rewrite unchanged native attributes.
+    if not box.SetFocus then return end
+    if box.IsShown and not box:IsShown() then box:Show() end
+    box:SetFocus()
+    if addon.GetActiveEditBox() ~= box then return end
+    if draft ~= state.draft then box:SetText(state.draft) end
+    local changed = false
+    if state.tell and state.tell ~= box:GetTellTarget() then box:SetTellTarget(state.tell); changed = true end
+    if state.channel and state.channel ~= box:GetChannelTarget() then box:SetChannelTarget(state.channel); changed = true end
+    if state.kind and state.kind ~= box:GetChatType() then box:SetChatType(state.kind); changed = true end
+    if changed and box.UpdateHeader then box:UpdateHeader() end
+    if state.cursor and box.SetCursorPosition then box:SetCursorPosition(state.cursor) end
+end
+
 local function available(cell)
     local f = cell.control
     return f:IsVisible() and (not f.IsEnabled or f:IsEnabled())
@@ -89,7 +137,7 @@ end
 local function createNavigation(panel)
     local nav, rows, selected, editing = {}, {}, nil, nil
     local held, repeatIn, scroll, downs = nil, 0, 0, {}
-    local active, stickEnabled = false, false
+    local active = false
     local highlight = panel:CreateTexture(nil,'ARTWORK')
     skin.SkinHighlight(highlight)
     local cursor = skin.CreateListCursor(panel)
@@ -102,25 +150,8 @@ local function createNavigation(panel)
     help:SetWidth(panel:GetWidth()-12)
     help:SetJustifyH('LEFT')
 
-    -- A centered wheel can be completely behind the opaque settings panel.
-    -- For pad previews, show only the wheel and Back prompt. Block clicks
-    -- on invisible settings. Mouse previews keep the normal drag workflow.
-    local previewCover = CreateFrame('Button',nil,window)
-    previewCover:SetAllPoints(window)
-    previewCover:SetFrameLevel(window:GetFrameLevel()+620)
-    previewCover:Hide()
-    local function previewMode(on)
-        previewCover:SetShown(on)
-        window:SetAlpha(on and 0 or addon.db.guiOpacity)
-        footer:SetIgnoreParentAlpha(on)
-    end
-
     local function draw()
         if not selected then return end
-        if previewCover:IsShown() then
-            footer:SetPrompts({{'PAD2',L.Back}})
-            return
-        end
         local anchor = selected.control
         highlight:ClearAllPoints()
         highlight:SetAllPoints(anchor)
@@ -137,7 +168,7 @@ local function createNavigation(panel)
             hint('PAD1',selected.kind or 'Activate')
             if rows[selected.row].section < rows[#rows].section then hint('PADRTRIGGER','NextSection')
             else hint('PADLTRIGGER','PreviousSection') end
-            hint('PAD2',addon.preview and 'Back' or 'LinksClose')
+            hint('PAD2',origin and 'Back' or 'LinksClose')
         end
         footer:SetPrompts(prompts)
         help:SetText(L[editing and 'EditingHelp' or selected.help or 'FavoritesHelp'])
@@ -166,6 +197,7 @@ local function createNavigation(panel)
             cell.control:HookScript('OnMouseDown',follow)
             if cell.kind == 'EditField' then
                 cell.control:HookScript('OnEditFocusGained',function(self)
+                    if origin then origin.borrowed = true end
                     held, editing = nil, self
                     selectCell(cell)
                 end)
@@ -207,19 +239,11 @@ local function createNavigation(panel)
             if available(row[col]) then selectCell(row[col]); return end
         end
     end
-    local function endPreview()
-        addon.HideWheel()
-        previewMode(false)
-        nav.Refresh()
-    end
-    previewCover:SetScript('OnClick',endPreview)
     local function press(key)
-        if previewCover:IsShown() then
-            if key == 'PAD2' or key == 'PAD1' then endPreview() end
-        elseif editing then
+        if editing then
             if key == 'PAD1' or key == 'PAD2' then editing:ClearFocus() end
         elseif key == 'PAD2' then
-            if addon.preview then endPreview() else window:Hide() end
+            window:Hide()
         elseif key == 'PADLTRIGGER' or key == 'PADRTRIGGER' then
             jump(key == 'PADRTRIGGER' and 1 or -1)
         elseif vertical[key] then
@@ -227,10 +251,8 @@ local function createNavigation(panel)
         elseif horizontal[key] then
             across(horizontal[key])
         elseif key == 'PAD1' and available(selected) then
-            local wasPreview = addon.preview
             if selected.kind == 'EditField' then selected.control:SetFocus()
             else selected.control:Click() end
-            if not wasPreview and addon.preview then previewMode(true) end
             nav.Refresh()
         end
     end
@@ -246,15 +268,9 @@ local function createNavigation(panel)
             active, held, scroll, downs = on, nil, 0, {}
             propagate(false)
             window:EnableGamePadButton(on)
+            window:EnableGamePadStick(on)
             footer:SetShown(on)
             cursor:SetShown(on)
-        end
-        -- The preview continues to take the right stick even though the
-        -- settings window still owns the buttons, including Back.
-        local stick = on and not addon.preview
-        if stickEnabled ~= stick then
-            stickEnabled = stick
-            window:EnableGamePadStick(stick)
         end
     end
     local function ready()
@@ -266,7 +282,6 @@ local function createNavigation(panel)
     end
     function nav.Stop()
         if editing then editing:ClearFocus() end
-        if previewCover:IsShown() then previewMode(false) end
         held, selected, scroll = nil, nil, 0
         take(false)
     end
@@ -275,17 +290,26 @@ local function createNavigation(panel)
         local skip = not active or not ready() or pass[key] or not selected
         propagate(not not skip)
         if skip or downs[key] then return end
-        downs[key] = true
         held = nil
+        -- Keep Back/Cancel (including release) off the chat box underneath.
+        if origin and not editing and (key == 'PAD2' or (key == 'PAD1' and selected.cancel)) then
+            downs[key] = 'close'
+            return
+        end
+        downs[key] = true
         if not editing and (vertical[key] or horizontal[key]) then held,repeatIn = key,.4 end
         press(key)
     end)
     window:SetScript('OnGamePadButtonUp',function(_, key)
         if key == held then held = nil end
         propagate(not downs[key]) -- don't eat the release of the key that opened us
+        local close = downs[key] == 'close'
         downs[key] = nil
+        if close and ready() then window:Hide() end
     end)
-    window:SetScript('OnGamePadStick',function() propagate(false) end)
+    window:SetScript('OnGamePadStick',function(self, stick)
+        return skin.PassStick(self, stick, active and ready())
+    end)
     window:SetScript('OnUpdate',function(_, elapsed)
         take(ready())
         if not active or not selected or editing then return end
@@ -293,7 +317,7 @@ local function createNavigation(panel)
             if skin.IsKeyHeld(held) == false then downs[held] = nil; held = nil; return end
             repeatIn = repeatIn - elapsed
             if repeatIn <= 0 then repeatIn = .11; press(held) end
-        elseif stickEnabled then
+        else
             local _,y = skin.RightStick()
             if not y or math.abs(y) < .35 then scroll = 0; return end
             scroll = scroll + elapsed * math.abs(y) * 12
@@ -309,7 +333,10 @@ local function createNavigation(panel)
     window:RegisterEvent('PLAYER_LEAVING_WORLD')
     window:SetScript('OnEvent',function(_, event)
         if event == 'PLAYER_REGEN_ENABLED' then take(ready())
-        elseif window:IsShown() then window:Hide() end
+        elseif window:IsShown() then
+            origin = nil -- combat and world transitions cancel the return
+            window:Hide()
+        end
     end)
     -- Installing gamepad scripts enables input on a frame, even before Show.
     window:EnableGamePadButton(false)
@@ -317,8 +344,7 @@ local function createNavigation(panel)
     return nav
 end
 
--- The spare sectors share one parchment icon. Edits stay local until
--- Save; closing this pane never discards an already saved binding.
+-- Keep edits local until the user explicitly saves.
 local function makeFavoriteSettings(root)
     local Q = addon.Favorites
     local pane = CreateFrame('Frame', addonName .. 'FavoritesPane',root)
@@ -327,7 +353,7 @@ local function makeFavoriteSettings(root)
     local status = Line(pane,'',20,-403,'GameFontHighlightSmall')
     status:SetWidth(WIDTH-40)
     status:SetJustifyH('LEFT')
-    local recover, movedTopTo, confirmUntil
+    local confirmUntil
     local links = at(CreateFrame('CheckButton',addonName..'EnableChatLinks',pane,'UICheckButtonTemplate'),pane,245,-14)
     links:SetSize(28,28)
     Line(pane,'EnableChatLinks',278,-21,'GameFontHighlight')
@@ -341,43 +367,22 @@ local function makeFavoriteSettings(root)
     local function unfocus()
         for _, row in pairs(rows) do row.label:ClearFocus(); row.text:ClearFocus() end
     end
-    -- Keep all five rows alive while toggling, including unsaved text.
-    local function layout()
-        local enabled = not not links:GetChecked()
-        local y = -103
-        for _,spec in ipairs(Q.slots) do
-            local group = rows[spec[1]].group
-            local visible = spec[1] ~= 1 or not enabled
-            group:SetShown(visible)
-            if visible then
-                group:ClearAllPoints()
-                at(group,pane,0,y)
-                y = y - (enabled and 47 or 37)
-            end
-        end
-        recover:SetShown(enabled and not movedTopTo and Q.PreviousTop() ~= nil)
-    end
     links:SetScript('OnClick',function()
         unfocus()
-        layout()
         confirmUntil = nil
         local enabled = not not links:GetChecked()
         status:SetText(enabled == addon.db.chatLinksEnabled and '' or (enabled and L.LinksOnPending or L.LinksOffPending))
     end)
-    local function save(preview)
+    local function save()
         unfocus()
         local values = {}
         for slot, row in pairs(rows) do
             values[slot] = {label=row.label:GetText(), text=row.text:GetText(),
                             direct=not row.forced and not not row.direct:GetChecked()}
         end
-        local ok, err = Q.Save(values,not not links:GetChecked(),movedTopTo)
+        local ok, err = Q.Save(values,not not links:GetChecked())
         if not ok then status:SetText('|cffff9678'..err..'|r'); return end
-        movedTopTo = nil
-        if links:GetChecked() then fill(rows[1],Q.PreviousTop()) end
-        layout()
         status:SetText('|cff9ed898'..L.Saved..'|r')
-        if preview then addon.PreviewFavorites() end
         updateCount()
         nav.Refresh()
     end
@@ -398,16 +403,16 @@ local function makeFavoriteSettings(root)
     Line(pane,'Name',126,-79)
     Line(pane,'Content',253,-79)
     Line(pane,'DirectSend',478,-79)
-    for _,spec in ipairs(Q.slots) do
-        local slot = spec[1]
+    for index,slot in ipairs(Q.slots) do
         local group = CreateFrame('Frame',nil,pane)
         group:SetSize(WIDTH,30)
+        at(group,pane,0,-103-(index-1)*37)
         local icon = group:CreateTexture(nil,'ARTWORK')
         icon:SetTexture(addon.art..'commands_favorite.tga')
         icon:SetSize(30,30)
         at(icon,group,18,2)
-        Line(group,spec[2],51,-7,'GameFontHighlightSmall')
-        local row = { group=group, label=input(group,slot..'Name',130,96,Q.nameLimit),
+        Line(group,'',56,-7,'GameFontHighlight'):SetText(tostring(index))
+        local row = { label=input(group,slot..'Name',130,96,Q.nameLimit),
                       text=input(group,slot..'Text',257,207,Q.byteLimit) }
         rows[slot] = row
         local direct = CreateFrame('CheckButton',addonName..'Favorite'..slot..'Direct',group,'UICheckButtonTemplate')
@@ -431,23 +436,6 @@ local function makeFavoriteSettings(root)
             {control=direct,kind='Toggle',help='DirectHelp'}, {control=clear,help='EmptyOnSave'})
     end
     Line(pane,'LinksCredit',20,-301,'GameFontDisableSmall')
-    recover = Button(pane,304,-294,148,'RecoverTop',function()
-        local old = Q.PreviousTop()
-        if not old then return end
-        for _,spec in ipairs(Q.slots) do
-            local row = rows[spec[1]]
-            if spec[1]~=1 and row.label:GetText()=='' and row.text:GetText()=='' then
-                fill(row,old)
-                fill(rows[1],nil)
-                movedTopTo = spec[1]
-                recover:Hide()
-                status:SetText(L.RecoverDone)
-                nav.Refresh()
-                return
-            end
-        end
-        status:SetText(L.RecoverFull)
-    end)
     local history = Button(pane,480,-294,156,'LinksClear',function()
         local now = GetTime()
         if not confirmUntil or now > confirmUntil or status:GetText() ~= L.LinksConfirm then
@@ -459,14 +447,13 @@ local function makeFavoriteSettings(root)
         addon.Links.ClearLinks()
         status:SetText(L.LinksCleared)
     end)
-    nav.Row(3,{control=recover},{control=history,help='ClearHistoryHelp'})
+    nav.Row(3,{control=history,help='ClearHistoryHelp'})
     Line(pane,'DirectHelp',20,-337,'GameFontHighlightSmall')
     Line(pane,'DraftHelp',20,-358,'GameFontHighlightSmall')
     Line(pane,'Example',20,-379,'GameFontDisableSmall')
-    local saveButton = Button(pane,20,-438,182,'Save',function() save(false) end)
-    local preview = Button(pane,230,-438,196,'SavePreview',function() save(true) end)
+    local saveButton = Button(pane,20,-438,182,'Save',save)
     local cancel = Button(pane,454,-438,182,'Cancel',function() window:Hide() end)
-    nav.Row(4,{control=saveButton},{control=preview,help='PreviewHelp'},{control=cancel})
+    nav.Row(4,{control=saveButton},{control=cancel,cancel=true})
     pane:SetScript('OnHide',function()
         unfocus()
         if confirmUntil then status:SetText(''); confirmUntil = nil end
@@ -474,47 +461,10 @@ local function makeFavoriteSettings(root)
     return function()
         local items = Q.List()
         links:SetChecked(addon.db.chatLinksEnabled)
-        if addon.db.chatLinksEnabled then items[1] = Q.PreviousTop() end
         for slot, row in pairs(rows) do fill(row,items[slot]) end
-        movedTopTo, confirmUntil = nil, nil
-        layout()
+        confirmUntil = nil
         updateCount()
         status:SetText('')
-    end
-end
-
--- A native menu preview is independent of the editor. Keep the drag target
--- unobstructed and give mouse, gamepad and Escape the same exit path.
-local previewBack
-local function previewWheel()
-    if not previewBack then
-        local back = CreateFrame('Button',addonName..'PreviewBack',UIParent,'UIPanelButtonTemplate')
-        back:Hide()
-        back:SetSize(148,30)
-        back:SetPoint('BOTTOMRIGHT',UIParent,'BOTTOMRIGHT',-36,32)
-        back:SetFrameStrata('FULLSCREEN_DIALOG')
-        back:SetFrameLevel(80)
-        back:SetScript('OnClick',addon.HideWheel)
-        back:SetScript('OnGamePadButtonDown',function(self,key)
-            if InCombatLockdown() then return end
-            local skip = pass[key] or not inputAvailable()
-            self:SetPropagateKeyboardInput(not not skip)
-            if not skip and key=='PAD2' then addon.HideWheel() end
-        end)
-        back:EnableGamePadButton(false)
-        back:SetScript('OnHide',function()
-            if not InCombatLockdown() then back:EnableGamePadButton(false) end
-            if addon.preview then addon.HideWheel() end
-        end)
-        addon.wheel:HookScript('OnHide',function() if back:IsShown() then back:Hide() end end)
-        if UISpecialFrames then table.insert(UISpecialFrames,addonName..'PreviewBack') end
-        previewBack = back
-    end
-    addon.ShowWheel(nil,true)
-    if addon.preview then
-        previewBack:SetText(skin.KeyGlyph('PAD2')..'  '..L.Back)
-        previewBack:EnableGamePadButton(true)
-        previewBack:Show()
     end
 end
 
@@ -533,20 +483,17 @@ end
 local function nativeSettings()
     local category, layout = Settings.RegisterVerticalLayoutCategory(addonName)
     addon.settingsCategory = category
-    local db, parent = addon.db
-    local function manual() return not db.nativeLayout end
-    local function field(key,label,default,get,set,options,lockedByLayout)
+    local db = addon.db
+    local function field(key,label,default,get,set,options)
         local kind = options and Settings.VarType.Number or Settings.VarType.Boolean
         -- Forever evaluates name callbacks during registration. Keep the setting
         -- name plain: the native action bar also reads this registry before casting.
         local setting = Settings.RegisterProxySetting(category,'CHATCAT_'..key:upper(),kind,
             L[label],default,get,set)
         if options then
-            local row = Settings.CreateSlider(category,setting,options,lockedByLayout and L.NativeHelp or nil)
-            if lockedByLayout and parent and row and row.SetParentInitializer then row:SetParentInitializer(parent,manual) end
+            Settings.CreateSlider(category,setting,options)
         else
-            local row = Settings.CreateCheckbox(category,setting,key=='nativeLayout' and L.NativeHelp or nil)
-            if key=='nativeLayout' then parent=row end
+            Settings.CreateCheckbox(category,setting)
         end
         return setting
     end
@@ -557,7 +504,7 @@ local function nativeSettings()
         end
         return options
     end
-    local function range(key,label,default,low,high,step,update,lockedByLayout)
+    local function range(key,label,default,low,high,step,update)
         local pixels = key=='minimapGap'
         local units = pixels and 1 or 100
         local function get() return math.floor(db[key]*units+.5) end
@@ -566,30 +513,9 @@ local function nativeSettings()
             if update then update() end
         end
         local function format(v) return ('%.0f'):format(v)..(pixels and L.Pixels or '%') end
-        return field(key,label,default,get,set,slider(low,high,step,format),lockedByLayout)
-    end
-    -- Stepped choices keep left/right on the native slider instead of opening a dropdown.
-    local function choice(key,label,names,values)
-        local function get()
-            if not values then return db[key] end
-            for i,v in ipairs(values) do if db[key]==v then return i end end
-            return 1
-        end
-        local function set(i)
-            if not names[i] then return end
-            db[key] = values and values[i] or i
-            addon.RefreshWheel()
-        end
-        local function format(i) return L[names[i]] or names[i] end
-        return field(key,label,1,get,set,slider(1,#names,1,format),true)
+        return field(key,label,default,get,set,slider(low,high,step,format))
     end
     field('autoOpen','AutoOpen',true,function() return db.autoOpen end,addon.SetAutoOpen)
-    field('nativeLayout','MatchNative',true,function() return db.nativeLayout end,
-        function(on) db.nativeLayout=on; addon.RefreshWheel() end)
-    range('scale','WheelSize',100,60,160,5,addon.RefreshWheel,true)
-    range('opacity','WheelOpacity',62,35,100,1,addon.RefreshWheel,true)
-    choice('theme','Highlight',{'Gold','Blue','Red','Green'})
-    local placement = choice('placement','Position',{'Center','AboveChat','Custom'},{'CENTER','CHAT','CUSTOM'})
     local icon = field('minimapHidden','ShowMinimap',true,function() return not db.minimapHidden end,
         function(on) db.minimapHidden=not on; addon.RefreshMinimap() end)
     local gap = range('minimapGap','MinimapGap',6,0,20,1,addon.RefreshMinimap)
@@ -597,16 +523,10 @@ local function nativeSettings()
         if window then window:SetAlpha(db.guiOpacity) end
     end)
     if layout and CreateSettingsButtonInitializer then
-        local function action(key,run,tip)
-            layout:AddInitializer(CreateSettingsButtonInitializer('',L[key],run,tip,false))
+        local function action(key,run)
+            layout:AddInitializer(CreateSettingsButtonInitializer('',L[key],run,nil,false))
         end
         action('Customize',leaveSettings(addon.OpenFavoriteSettings))
-        action('PreviewLabel',leaveSettings(previewWheel),L.PreviewHelp)
-        action('ResetWheelPosition',function()
-            db.x, db.y, db.placement = 0, 0, 'CENTER'
-            addon.RefreshWheel()
-            placement:NotifyUpdate()
-        end)
         action('RestoreMinimap',function()
             db.minimapAngle, db.minimapGap, db.minimapHidden = 225, 6, false
             addon.RefreshMinimap()
@@ -626,7 +546,7 @@ function addon.RegisterSettings()
         nativeSettings()
         return
     end
-    -- Older clients without native rows get the editor and preview shortcuts only.
+    -- Older clients without native rows get the editor shortcut only.
     local canvas = Settings and Settings.RegisterAddOnCategory and Settings.RegisterCanvasLayoutCategory
     if not (canvas or InterfaceOptions_AddCategory) then return end
     local pane = CreateFrame('Frame',addonName .. 'RecoveryLauncher',UIParent)
@@ -635,7 +555,6 @@ function addon.RegisterSettings()
     pane:Hide()
     Line(pane,addonName,24,-24,'GameFontNormalLarge')
     Button(pane,24,-58,236,'Customize',leaveSettings(addon.OpenFavoriteSettings))
-    Button(pane,24,-96,236,'PreviewLabel',leaveSettings(previewWheel))
     if canvas then
         addon.settingsCategory = canvas(pane,addonName)
         Settings.RegisterAddOnCategory(addon.settingsCategory)
@@ -658,6 +577,16 @@ createEditor = function()
     window:SetFrameStrata('FULLSCREEN_DIALOG')
     window:SetFrameLevel(80)
     window:EnableMouse(true)
+    -- The client's global left-click handler also clears keyboard focus.
+    -- Treat clicks inside our overlay like clicks on chat autocomplete;
+    -- outside clicks and actual EditBox focus transfers remain native.
+    if EventRegistry and EventRegistry.RegisterCallback then
+        EventRegistry:RegisterCallback('UI.QueryStickyFocusFrames',function(owner,request)
+            if origin and owner:IsVisible() and origin.box:HasFocus() and owner:IsMouseOver() then
+                request:AddFrame(owner)
+            end
+        end,window)
+    end
     if UISpecialFrames then table.insert(UISpecialFrames,addonName..'Settings') end
     if window.linksTitle then -- dialog fallback if PortraitFrameTemplate is absent
         local mark = at(window:CreateTexture(nil,'ARTWORK'),window,18,-9)
@@ -683,8 +612,10 @@ createEditor = function()
         nav.Start()
     end)
     window:SetScript('OnHide',function()
+        local state = origin
+        origin = nil
         finish()
         nav.Stop()
-        if addon.preview then addon.HideWheel() end
+        if state then resumeChat(state) end
     end)
 end

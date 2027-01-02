@@ -2,7 +2,7 @@
 -- so upgrading doesn't need to touch the user's WTF folder.
 local packageName, addon = ...
 local L = addon.L
-addon.VERSION = '1.0.0.64'
+addon.VERSION = '2.0.0'
 addon.art = 'Interface\\AddOns\\' .. packageName .. '\\Textures\\'
 local host = CreateFrame('Frame')
 local function preferences()
@@ -14,25 +14,16 @@ local function preferences()
         if v ~= v then v = fallback end
         s[k] = lo and math.max(lo, math.min(hi, v)) or v
     end
-    number('scale', 1, .6, 1.6)
-    number('opacity', .62, .35, 1)
-    number('theme', 1, 1, 4)
     number('guiOpacity', 1, .45, 1)
     number('minimapGap', 6, 0, 20)
     number('minimapAngle', 225)
-    for _, key in ipairs({'x','y','guiX','guiY'}) do number(key, 0) end
-    s.theme, s.minimapAngle = math.floor(s.theme), s.minimapAngle % 360
-    if s.placement ~= 'CHAT' and s.placement ~= 'CUSTOM' then s.placement = 'CENTER' end
-    if not s.customPositionUiparentV071 and s.placement == 'CUSTOM' then
-        s.x, s.y = s.scale * s.x, s.scale * s.y
-    end
-    if not s.opacityMigratedV055 and math.abs(s.opacity - .88) < 1e-4 then s.opacity = .62 end
-    s.customPositionUiparentV071, s.opacityMigratedV055 = true, true
-    s.autoOpen, s.nativeLayout = s.autoOpen ~= false, s.nativeLayout ~= false
+    number('guiX', 0)
+    number('guiY', 0)
+    s.minimapAngle = s.minimapAngle % 360
+    s.autoOpen = s.autoOpen ~= false
     s.chatLinksEnabled = s.chatLinksEnabled ~= false
     s.minimapHidden, s.exclusiveR3 = s.minimapHidden == true, nil
-    -- A hidden top favorite now stays in its own slot. Restore the copy
-    -- archived by .56 without activating it while Chat Links is enabled.
+    -- Keep legacy slot IDs, including the previously hidden top favorite.
     if type(s.favorites) ~= 'table' then s.favorites = {} end
     local favorites = s.favorites
     if not favorites[1] and type(s.previousTopFavorite) == 'table' then
@@ -52,7 +43,7 @@ function addon.Notify(text)
     if UIErrorsFrame and text then UIErrorsFrame:AddMessage(L.Prefix .. text, 1, .72, .31) end
 end
 
--- One lightweight drag surface for the settings title and wheel preview.
+-- One lightweight drag surface for the settings title.
 -- Only sample the pointer from mouse-down until release. All deltas use UI units.
 function addon.Drag(handle, permitted, begin, move)
     local mx, my, ox, oy
@@ -92,31 +83,29 @@ function addon.GetActiveEditBox()
 end
 
 -- While visible the pad controller owns focus-loss detection. Re-evaluate
--- immediately on a tab handoff; idle chat only needs a five-Hz check.
+-- immediately on a tab handoff; poll more slowly while idle.
 local delay = 0
 local function tick(_, seconds)
-    if addon.preview then return end
-    if addon.settingsWindow and addon.settingsWindow:IsShown() then return end
-    if addon.Links and addon.Links.IsOpen() then return end
-    if not addon.db.autoOpen or (InCombatLockdown and InCombatLockdown()) or (SettingsPanel and SettingsPanel:IsVisible()) then
-        if addon.wheel:IsShown() then addon.HideWheel() end
+    if not addon.db.autoOpen or InCombatLockdown() or (addon.settingsWindow and addon.settingsWindow:IsShown())
+        or addon.Links.IsOpen() then
+        addon.StopChat()
         return
     end
-    if addon.wheel:IsShown() then
-        addon.PollR3(seconds)
-        if addon.wheel:IsShown() then return end
+    if addon.Browse.Active() then
+        addon.UpdateChat(seconds)
+        if addon.Browse.Active() then return end
         delay = 0
     end
     delay = delay - seconds
     if delay > 0 then return end
     local box = addon.GetActiveEditBox()
-    delay = box and .05 or .20
-    if box then addon.ShowWheel(box, false) end
+    delay = .08
+    if box then addon.StartChat(box) end
 end
 function addon.SetAutoOpen(on)
     addon.db.autoOpen = not not on
     delay = 0
-    if on then tick(host, 0) else addon.HideWheel() end
+    if on then tick(host, 0) else addon.StopChat() end
 end
 local function registerSettings(frame, event, name)
     if event == 'ADDON_LOADED' and not (name and name:match('^Blizzard_Settings')) then return end
@@ -134,7 +123,7 @@ host:SetScript('OnEvent', function(frame, _, name)
     addon.db = preferences()
     addon.Whispers.Listen()
     if addon.Links then addon.Links.Listen() end
-    addon.InitializeWheel()
+    addon.InitializeChat()
     host:SetScript('OnUpdate', tick)
     addon.InitializeMinimap()
     addon.Browse.WatchFriends()
@@ -332,7 +321,6 @@ local function record(sender, seq)
     rank[key] = seq
     lastResolved = math.max(lastResolved,seq)
     if #recent > W.limit then rank[id(table.remove(recent))] = nil end
-    if addon.RefreshWhisperPage then addon.RefreshWhisperPage() end
 end
 
 local function contactByID(accountID)
@@ -398,7 +386,7 @@ end
 function W.Listen()
     local f = CreateFrame('Frame')
     f:RegisterEvent('PLAYER_LOGIN')
-    -- Only actual chat events update recency, never wheel selection or a draft.
+    -- Only actual chat events update recency, never channel selection or a draft.
     f:RegisterEvent('CHAT_MSG_WHISPER')
     f:RegisterEvent('CHAT_MSG_WHISPER_INFORM')
     pcall(f.RegisterEvent,f,'CHAT_MSG_BN_WHISPER')

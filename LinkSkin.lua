@@ -105,7 +105,12 @@ end
 -- gold-bordered background where the client has it, the retail one
 -- otherwise, a gold-edged tooltip as the last resort.
 local function Menu(frame)
-  if ns.AtlasExists("common-dropdown-classic-bg") then
+  -- Both atlases may exist. Follow the active client's MenuStyle1 rather
+  -- than assuming availability of the classic art means it is in use.
+  local style = MenuStyle1Mixin
+  local native = style and style.GetInset and style:GetInset()
+  local retail = native and native.left == 8 and ns.AtlasExists("common-dropdown-bg")
+  if not retail and ns.AtlasExists("common-dropdown-classic-bg") then
     local bg = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
     bg:SetAtlas("common-dropdown-classic-bg")
     bg:SetPoint("TOPLEFT", -3, 3)

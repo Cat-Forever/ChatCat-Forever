@@ -4,15 +4,15 @@ local L = addon.L
 
 -- Channel identities come from the game, not the user's display language.
 addon.channels = {
-    { key = "Say",     type = "SAY",     icon = "say" },
-    { key = "Party",   type = "PARTY",   icon = "party" },
-    { key = "Raid",    type = "RAID",    icon = "raid" },
-    { key = "Guild",   type = "GUILD",   icon = "guild" },
-    { key = "Whisper", type = "WHISPER_PAGE", icon = "reply" },
-    { key = "Trade",   type = "CHANNEL", icon = "trade", names = {"交易", "Trade"} },
-    { key = "LFG",     type = "CHANNEL", icon = "groupfinder",
+    { key = "Say",     type = "SAY" },
+    { key = "Party",   type = "PARTY" },
+    { key = "Raid",    type = "RAID" },
+    { key = "Guild",   type = "GUILD" },
+    { key = "Whisper", type = "WHISPER" },
+    { key = "Trade",   type = "CHANNEL", names = {"交易", "Trade"} },
+    { key = "LFG",     type = "CHANNEL",
       names = {"寻求组队", "尋求組隊", "LookingForGroup", "Looking For Group"} },
-    { key = "World",   type = "CHANNEL", icon = "general", exact = true, names = {"大脚世界频道"},
+    { key = "World",   type = "CHANNEL", exact = true, names = {"大脚世界频道"},
       fallback = { key = "General", names = {"综合", "綜合", "General"} } },
 }
 
@@ -63,13 +63,19 @@ function addon.ChannelAvailable(i)
     if kind == 'PARTY' then return membership(IsInGroup) end
     if kind == 'RAID' then return membership(IsInRaid) end
     if kind == 'GUILD' then return IsInGuild and IsInGuild() or false end
-    return kind == 'SAY' or kind == 'WHISPER_PAGE'
+    if kind == 'WHISPER' then
+        local W = addon.Whispers
+        local last = W.LatestReady() and W.Contacts()[1]
+        if last then return true, last.name end
+    end
+    return kind == 'SAY'
 end
 function addon.ApplyChannel(i, box)
     local spec = addon.channels[i]
-    if not (spec and box and box.SetChatType) or spec.type == 'WHISPER_PAGE' then return false end
+    if not (spec and box and box.SetChatType) then return false end
     local allowed, channel, key = addon.ChannelAvailable(i)
     if not allowed then return false, L.ChannelUnavailable:format(L[key or spec.key]) end
+    if spec.type == 'WHISPER' then return addon.Whispers.Apply(channel, box) end
     if channel then
         if not box.SetChannelTarget then return false end
         box:SetChannelTarget(channel)
@@ -78,6 +84,29 @@ function addon.ApplyChannel(i, box)
     if box.SetStickyType then box:SetStickyType(spec.type) end
     if box.UpdateHeader then box:UpdateHeader() end
     return true
+end
+
+-- Walk the former channel order, resolving membership and channel IDs on
+-- each press. A whisper is an explicit destination, never a public fallback.
+function addon.CycleChannel(box, step)
+    local kind = box:GetChatType()
+    local target = kind == 'CHANNEL' and box:GetChannelTarget()
+    local current = step == 1 and 0 or 1
+    for i, ch in ipairs(addon.channels) do
+        if kind == ch.type or (kind == 'BN_WHISPER' and ch.type == 'WHISPER') then
+            if kind ~= 'CHANNEL' then current = i; break end
+            local _, id = addon.ChannelAvailable(i)
+            if id and id == target then current = i; break end
+        end
+    end
+    for offset = 1, #addon.channels do
+        local i = (current - 1 + step * offset) % #addon.channels + 1
+        if addon.ChannelAvailable(i) then
+            local ok, why = addon.ApplyChannel(i, box)
+            if not ok then addon.Notify(why or L.ChannelUnavailable:format(L[addon.channels[i].key])) end
+            return
+        end
+    end
 end
 
 -- A roll is requested from the game, never synthesized locally. Never retry a
@@ -103,7 +132,7 @@ local actions = {
     end,
 }
 function addon.ExecuteCommand(id, low, high)
-    if addon.preview or addon.db.diagnosticNoCommands or addon.db.diagnosticVisualOnly then return false end
+    if addon.db.diagnosticNoCommands or addon.db.diagnosticVisualOnly then return false end
     if (InCombatLockdown and InCombatLockdown()) or not actions[id] then return false end
     local ok, message = pcall(actions[id], low, high)
     if ok and not message then return true end
@@ -111,9 +140,9 @@ function addon.ExecuteCommand(id, low, high)
     return false
 end
 
--- Favorites are stored by physical sector. Deleting a row must not move the
--- other entries. Missing or non-boolean direct flags never opt a user in.
-local Q = { slots = { {7,'Left'}, {8,'UpperLeft'}, {1,'Up'}, {2,'UpperRight'}, {3,'Right'} }, nameLimit=5, byteLimit=255 }
+-- Keep the legacy IDs for existing saves, but menu order is independent of
+-- Chat Links. Empty rows are omitted from the popup, not the editor.
+local Q = { slots = {7, 8, 1, 2, 3}, nameLimit=3, byteLimit=255 }
 addon.Favorites = Q
 local function plain(value)
     if type(value) ~= 'string' or value:find('[%c|]') then return nil end
@@ -143,76 +172,61 @@ end
 function Q.AlwaysDirect(text)
     return builtin(plain(text) or '') ~= nil
 end
-local function describe(value)
+local function describe(value, saved)
     local title, content = plain(value.label), plain(value.text)
     if not title or not content then return nil, L.InvalidCharacters end
     if title=='' and content=='' then return nil end
     if title=='' or content=='' then return nil, L.IncompleteRow end
-    if letters(title)>Q.nameLimit then return nil, L.NameLimit end
+    local legacyLabel
+    if letters(title)>Q.nameLimit then
+        if not saved or letters(title)>5 then return nil, L.NameLimit end
+        -- Pre-.67 names still work. Shorten on a UTF-8 boundary for the
+        -- editor and popup, without changing an untouched saved name.
+        legacyLabel = title
+        local count = 0
+        for pos in title:gmatch('()[^\128-\191]') do
+            if count == Q.nameLimit then title = plain(title:sub(1,pos-1)); break end
+            count = count + 1
+        end
+    end
     if #content>Q.byteLimit then return nil, L.TextLimit end
     local action, low, high, err = builtin(content)
     if err then return nil, err end
-    return { label=title, text=content, action=action, low=low, high=high,
+    return { label=title, legacyLabel=legacyLabel, text=content, action=action, low=low, high=high,
              slash=content:sub(1,1)=='/', direct=not action and value.direct==true }
 end
 local function readSlot(slot)
     local db = addon.db and addon.db.favorites
     local row = type(db)=='table' and db[slot]
-    if type(row) == 'table' then return describe(row) end
-end
-function Q.PreviousTop()
-    if addon.db.chatLinksEnabled then return readSlot(1) end
+    if type(row) == 'table' then return describe(row,true) end
 end
 function Q.List()
-    local items, count, capacity = {}, 0, 0
-    for _, spec in ipairs(Q.slots) do
-        local slot = spec[1]
-        if slot ~= 1 or not addon.db.chatLinksEnabled then
-            capacity = capacity+1
-            local entry = readSlot(slot)
-            if entry then items[slot], count = entry, count+1 end
-        end
+    local items, count = {}, 0
+    for _, slot in ipairs(Q.slots) do
+        local item = readSlot(slot)
+        if item then items[slot], count = item, count+1 end
     end
-    return items, count, capacity
+    return items, count, #Q.slots
 end
-function Q.Save(rows, linksEnabled, movedTopTo)
-    local db = addon.db
-    if linksEnabled == nil then linksEnabled = db.chatLinksEnabled end
-    local clean = {}
-    for _, spec in ipairs(Q.slots) do
-        local slot = spec[1]
-        if slot == 1 and linksEnabled then
-            clean[1] = db.favorites[1]
-        elseif rows[slot] then
+function Q.Save(rows, linksEnabled)
+    local db, clean = addon.db, {}
+    for index, slot in ipairs(Q.slots) do
+        if rows[slot] then
             local item, err = describe(rows[slot])
-            if err then return false, L.SlotError:format(L[spec[2]],err) end
-            if item then clean[slot] = { label=item.label, text=item.text, direct=item.direct } end
+            if err then return false, L.SlotError:format(index,err) end
+            if item then
+                local old = readSlot(slot)
+                local label = old and old.label == item.label and old.legacyLabel or item.label
+                clean[slot] = { label=label, text=item.text, direct=item.direct }
+            end
         end
-    end
-    -- Only the explicit Restore action moves the hidden favorite. Merely
-    -- saving another row with identical content must not discard it.
-    local moved, old = clean[movedTopTo], Q.PreviousTop()
-    if linksEnabled and moved and old and moved.label==old.label and moved.text==old.text and moved.direct==old.direct then
-        clean[1] = nil
     end
     db.favorites = clean
-    if db.chatLinksEnabled ~= linksEnabled then
+    if linksEnabled ~= nil and db.chatLinksEnabled ~= linksEnabled then
         db.chatLinksEnabled = linksEnabled
         if addon.Links then addon.Links.SyncEnabled() end
     end
-    if addon.RefreshFavorites then addon.RefreshFavorites() end
     return true
-end
-function Q.Hint(entry)
-    local tip = entry.slash and L.InsertCommand or L.AppendDraft
-    if entry.action then tip = L.RunOnCenter
-    elseif entry.direct then tip = L.SendOnCenter end
-    local text, count = entry.text, 0
-    for offset in text:gmatch('()[^\128-\191]') do
-        count = count + 1
-        if count>17 then text = text:sub(1,offset-1)..'…'; break end
-    end
-    return '|cffffd477'..tip..'|r\n'..text
 end
 local function fits(box, text)
     local bytes = box.GetMaxBytes and box:GetMaxBytes() or 0
@@ -311,10 +325,9 @@ local function sendDirect(box,item)
     return sendMessage(box,item.text)
 end
 function Q.Use(slot, visible, box)
-    if slot==1 and addon.db.chatLinksEnabled then return end
-    if addon.preview or addon.db.diagnosticVisualOnly or addon.db.diagnosticNoCommands
+    if addon.db.diagnosticVisualOnly or addon.db.diagnosticNoCommands
         or (InCombatLockdown and InCombatLockdown()) or not box or not box:HasFocus()
-        or addon.GetActiveEditBox()~=box or addon.Browse.Active() or addon.Browse.MenuOpen() then return end
+        or addon.GetActiveEditBox()~=box or addon.Browse.MenuOpen() then return end
     local item = readSlot(slot)
     if not item or not visible or item.text~=visible.text or item.label~=visible.label
         or item.direct~=visible.direct then return end

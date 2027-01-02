@@ -1,6 +1,6 @@
--- Run last: exercise the integrated ChatCat wheel and the lazy link browser
+-- Run last: exercise the integrated ChatCat menu and the lazy link browser
 -- using synthetic chat events and native-control stubs. No actual messages.
-local addon,methods,frames,box,choose,poll,page,click,widget,calls,bound,button,stick,label,clearRow=...
+local addon,methods,frames,box,favorite,poll,click,widget,calls,bound,clearRow=...
 local links=addon.Links
 local clock=700
 function time()return clock end
@@ -97,9 +97,9 @@ function box:Insert(value)
 end
 ACTIVE_CHAT_EDIT_BOX=box
 local function open()
-    poll();assert(addon.wheel.shown and bound());page();choose(90)
-    assert(links.IsOpen() and not addon.wheel.shown and not bound() and box.focused)
-    poll();assert(not addon.wheel.shown and links.IsOpen())
+    poll();assert(addon.Browse.Active() and bound());favorite(4)
+    assert(links.IsOpen() and not addon.Browse.Active() and not bound() and box.focused)
+    poll();assert(not addon.Browse.Active() and links.IsOpen())
 end
 local function down(key)links.menu.scripts.OnGamePadButtonDown(links.menu,key)end
 local function up(key)links.menu.scripts.OnGamePadButtonUp(links.menu,key)end
@@ -109,6 +109,8 @@ open()
 local m,picker=ChatCatLinksMenu,ChatCatLinksTarget
 assert(m and m.buttons and m.title=='聊天链接' and caption(m,'ControllerCompanion'))
 assert(childrenWith(m,'拾取') and childrenWith(m,'专业') and childrenWith(m,'制作'))
+assert(not m.scripts.OnGamePadStick(m,'Right') and not m.propagate)
+assert(m.scripts.OnGamePadStick(m,'Movement') and m.propagate)
 assert(ChatCatLinksTooltip.link=='item:14')
 press('PAD4');assert(ChatCatLinksTooltip.text==trade)
 press('PADRSHOULDER');assert(ChatCatLinksTooltip.link=='item:10:1' and ChatCatLinksCompare1.shown)
@@ -120,6 +122,7 @@ press('PADRSHOULDER');assert(ChatCatLinksTooltip.link=='item:10:1')
 press('PADRSHOULDER');assert(ChatCatLinksTooltip.link=='item:14')
 press('PADRSHOULDER');press('PADLSHOULDER');press('PADRSHOULDER')
 down('PAD1');down('PAD1');up('PAD1')
+press('PADLSTICK');assert(m.propagate)
 assert(picker.shown and childrenWith(picker,'插入当前草稿') and #sent==0 and box.text=='leftRIGHT')
 event('CHAT_MSG_SAY',quest,'新消息')
 press('PAD1');assert(not m.shown and not picker.shown and #sent==0)
@@ -142,7 +145,7 @@ ChatFrameUtil.GetLastTellTarget=function()return 'AccountName','BN_WHISPER' end
 press('PAD1');assert(not childrenWith(picker,'AccountName'));press('PAD2');press('PAD2')
 open();box.focused=false;tick();assert(not links.IsOpen());box.focused=true
 open();event('PLAYER_REGEN_DISABLED');assert(not m.shown and not picker.shown and not ChatCatLinksTooltip.shown)
-print('PASS: top slot, translated UI and credit, six tabs, preview, stable selection, cursor insertion, stale targets, explicit send and cleanup')
+print('PASS: menu item, translated UI and credit, six tabs, preview, stable selection, cursor insertion, stale targets, explicit send and cleanup')
 
 for i=1,220 do
     local link='|Hitem:'..i..'|h[Thing]|h'
@@ -161,55 +164,37 @@ assert(not picker.shown and #sent==2 and box.text==draft)
 press('PAD2')
 addon.OpenFavoriteSettings();click('清空链接记录');assert(#links.GetLinks()==200)
 click('清空链接记录');assert(#links.GetLinks()==0 and #links.GetLinks('loot')==0 and #links.GetLinks('crafted')==0)
-click('取回原正上项');assert(ChatCatFavorite7Text:GetText()=='嗨' and not ChatCatFavorite7Direct:GetChecked())
-click('保存常用项');assert(not addon.db.favorites[1] and addon.db.favorites[7].text=='嗨')
+ChatCatFavorite7Name:SetText('问候');ChatCatFavorite7Text:SetText('嗨');click('保存常用项')
 addon.settingsWindow:Hide();assert(not ControllerCompanionLinksMenu)
-print('PASS: bounded independent history, explicit clearing and restoring the old top favorite')
-
 local toggle = ChatCatEnableChatLinks
 local top = ChatCatFavorite1Name.point[2]
 local function enable(flag)
     toggle:SetChecked(flag)
     toggle.scripts.OnClick(toggle)
-    assert(top.shown==not flag)
+    assert(top.shown)
 end
 event('CHAT_MSG_PARTY',item,'Tester')
 addon.OpenFavoriteSettings()
-assert(toggle:GetChecked() and not top.shown and caption(ChatCatFavoritesPane,'常用项  1/4'))
+assert(toggle:GetChecked() and caption(ChatCatFavoritesPane,'常用项  1/5'))
 enable(false)
 ChatCatFavorite1Name:SetText('新项');ChatCatFavorite1Text:SetText('一')
 enable(true);enable(false);assert(ChatCatFavorite1Text:GetText()=='一')
 click('取消并关闭');addon.OpenFavoriteSettings()
-assert(toggle:GetChecked() and not top.shown and ChatCatFavorite1Name:GetText()=='')
+assert(toggle:GetChecked() and ChatCatFavorite1Name:GetText()=='')
 enable(false);ChatCatFavorite1Name:SetText('集合');click('保存常用项')
 assert(addon.db.chatLinksEnabled and source.events.CHAT_MSG_PARTY and not addon.db.favorites[1])
-ChatCatFavorite1Text:SetText('到门口了');click('保存并预览常用页')
+ChatCatFavorite1Text:SetText('到门口了');click('保存常用项')
 assert(not addon.db.chatLinksEnabled and caption(ChatCatFavoritesPane,'常用项  2/5') and not next(source.events))
-assert(label('集合') and not label('聊天链接'))
 source.scripts.OnEvent(source,'CHAT_MSG_PARTY',quest,'Tester')
 assert(#links.GetLinks()==1 and links.GetLinks()[1].link==item)
-choose(90);assert(box.text==draft and #sent==2 and not links.IsOpen())
-addon.settingsWindow:Hide();box.text='草稿';poll();page();choose(90)
-assert(box.text=='草稿到门口了' and not links.IsOpen() and label('聊天频道'))
+addon.settingsWindow:Hide();box.text='草稿';poll();favorite(5)
+assert(box.text=='草稿到门口了' and not links.IsOpen())
 links.Open(box);assert(not links.IsOpen())
-
--- A toggle never reuses an armed stick gesture, or erases a hidden row.
-page();stick(90);addon.OpenFavoriteSettings()
-assert(not addon.wheel.shown and not bound());addon.PreviewFavorites()
-ChatCatFavorite1Direct:SetChecked(true);click('保存常用项')
-local oldTop=addon.Favorites.List()[1];assert(oldTop.direct)
-enable(true);click('保存常用项');stick(0,0)
-assert(not links.IsOpen() and label('聊天链接') and not label('集合') and #sent==2)
+addon.OpenFavoriteSettings();enable(true);click('保存常用项')
+assert(addon.db.favorites[1].text=='到门口了' and caption(ChatCatFavoritesPane,'常用项  2/5'))
 assert(source.events.CHAT_MSG_PARTY and source.events.CHAT_MSG_LOOT and source.events.CHAT_MSG_TRADESKILLS)
-assert(addon.db.favorites[1].direct and caption(ChatCatFavoritesPane,'常用项  1/4'))
-addon.Favorites.Use(1,oldTop,box);assert(#sent==2)
-click('保存常用项');enable(false)
-assert(ChatCatFavorite1Direct:GetChecked() and ChatCatFavorite1Text:GetText()=='到门口了')
-clearRow(1);click('保存常用项');assert(caption(ChatCatFavoritesPane,'常用项  1/5') and not label('聊天链接'))
-choose(90);assert(not links.IsOpen() and #sent==2 and not addon.db.favorites[1])
-assert(caption(top,'正上'))
-enable(true);click('保存常用项');assert(label('聊天链接') and caption(ChatCatFavoritesPane,'常用项  1/4'))
-addon.settingsWindow:Hide();poll();page();choose(90);assert(links.IsOpen())
+clearRow(1);click('保存常用项');assert(caption(ChatCatFavoritesPane,'常用项  1/5'))
+addon.settingsWindow:Hide();open()
 addon.OpenFavoriteSettings();enable(false);click('保存常用项')
-assert(not links.IsOpen() and not next(source.events) and #links.GetLinks()==1)
-print('PASS: Chat Links defaults on, staged toggle, validation/cancel, 4/5 slots, draft and direct safety, history pause and resume')
+assert(not links.IsOpen() and not next(source.events) and #links.GetLinks()==1 and #sent==2)
+print('PASS: link history, toggle, validation/cancel, five independent slots, draft, pause and resume')

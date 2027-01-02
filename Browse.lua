@@ -1,5 +1,4 @@
--- D-pad: left whispers, right invites, up ignores and down opens a chat report.
--- Never parse message bodies, open a menu, move the cursor or send a draft.
+-- Browse native chat history. Never infer a sender from the message body.
 local addonName, addon = ...
 local L = addon.L
 local arrowSheet = "Interface\\AddOns\\" .. addonName .. "\\Textures\\browse_hud.tga"
@@ -41,13 +40,13 @@ local observed = setmetatable({}, {__mode = "k"})
 local function afterMessage(frame)
     -- Adjust before the native display pass, even at offset zero. No message
     -- text is read from the hook, and it is inert outside this one session.
-    if view and view.frame == frame and not (InCombatLockdown and InCombatLockdown()) then
+    if view and view.locked and view.frame == frame and not (InCombatLockdown and InCombatLockdown()) then
         pcall(B.PinViewport)
     end
 end
 local function lockScroll(v)
     local frame, nav = v.frame, SmartNavigation
-    v.offset = frame:GetScrollOffset()
+    v.locked, v.offset = true, frame:GetScrollOffset()
     if not observed[frame] and hooksecurefunc and frame.AddMessage then
         observed[frame] = pcall(hooksecurefunc, frame, "AddMessage", afterMessage)
     end
@@ -69,13 +68,7 @@ local function unlockScroll(v)
         and v.panelInfo.currentScrollFrame == nil then
         pcall(nav.SetScrollFrameForFrame, nav, frame, frame)
     end
-end
-function B.RestoreScrolling()
-    if deferredScroll and not (InCombatLockdown and InCombatLockdown()) then
-        local old = deferredScroll
-        deferredScroll = nil
-        unlockScroll(old)
-    end
+    v.locked, v.restoreAllowed, v.panelInfo = false, nil, nil
 end
 
 -- GetMessageInfo is oldest-first; the native buffer and visibleLines are
@@ -307,14 +300,15 @@ local function renderFooter(bar, who, actions, message)
     end
 end
 
-local directions = {
-    {GAMEPAD_DPAD_LEFT or "PADDLEFT", 'Whisper', "←"},
-    {GAMEPAD_DPAD_RIGHT or "PADDRIGHT", 'Invite', "→"},
-    {GAMEPAD_DPAD_TOP or "PADDUP", 'Ignore', "↑"},
-    {GAMEPAD_DPAD_BOTTOM or "PADDDOWN", 'Report', "↓"},
+local shortcuts = {
+    {"PADDDOWN", "Favorites", "↓"}, {"DIRPADHORIZONTAL", "LinksChannel", "←→"},
+    {"PADRSTICK", "Latest", "R3"},
 }
+local withPlayer = {{"PADDUP", "PlayerMenu", "↑"}, unpack(shortcuts)}
 local function updateControls()
-    if view and view.speaker and not view.hintTime then renderFooter(panel, view.speaker, directions) end
+    if view and not view.hintTime then
+        renderFooter(panel, view.speaker, view.speaker and withPlayer or shortcuts)
+    end
 end
 local function feedback(v, text)
     if not v or view ~= v then return end
@@ -375,7 +369,7 @@ local function resolve(v)
     if not v.key then return nil, L.NoSender end
     if v.key ~= v.markedKey or not marker:IsShown() then return nil, L.MarkerPending end
     if not v.edit:HasFocus() or chatFor(v.edit) ~= v.frame then return nil, L.ChatChanged end
-    if addon.preview or addon.db.diagnosticVisualOnly or not addon.db.autoOpen then return nil, L.ReadOnly end
+    if addon.db.diagnosticVisualOnly or not addon.db.autoOpen then return nil, L.ReadOnly end
     if InCombatLockdown and InCombatLockdown() then return nil, L.Combat end
     if B.MenuOpen() then return nil, L.CloseMenus end
     local chat = C_ChatInfo
@@ -482,13 +476,13 @@ local function actionTarget(v)
     return target
 end
 local function actionError(text)
-    if UIErrorsFrame then UIErrorsFrame:AddMessage(L.WheelPrefix .. text, 1, .72, .35) end
+    if UIErrorsFrame then UIErrorsFrame:AddMessage(L.Prefix .. text, 1, .72, .35) end
 end
 function addon.LeaveChat(edit)
     -- Unbind before opening a native prompt. ClearFocus uses the game's own
     -- focus-loss path; DeactivateChat can erase drafts, so only use that
     -- fallback for an empty box. Never send text or touch another chat box.
-    addon.HideWheel()
+    addon.StopChat()
     if query(edit.HasFocus, edit) and edit.ClearFocus then pcall(edit.ClearFocus, edit) end
     if query(edit.HasFocus, edit) and query(edit.GetText, edit) == "" and ChatFrameUtil and ChatFrameUtil.DeactivateChat then
         pcall(ChatFrameUtil.DeactivateChat, edit)
@@ -504,7 +498,7 @@ local function leaveChat(v)
     return addon.LeaveChat(v.edit)
 end
 
--- Only the hardware Y click can run this exact-target action. Use the
+-- Only the hardware Confirm click can run this exact-target action. Use the
 -- validated native name (including the Forever surname), never the label,
 -- a BattleTag, or text that could introduce macro options or another line.
 function B.TargetMacro()
@@ -631,13 +625,24 @@ local function focusArrow(texture)
     return 1, 1
 end
 
--- The panel describes a matched speaker. The arrow belongs to the viewport,
--- so system lines and an empty combat log can still be browsed without a panel.
+-- Keep general shortcuts available even for system lines and empty tabs.
 local function setSpeaker(label)
-    local show = label ~= nil and label ~= ""
-    if view then view.speaker, view.hintTime = label, nil end
-    if show then updateControls() else renderFooter(panel) end
-    if panel:IsShown() ~= show then panel:SetShown(show) end
+    if view then
+        view.speaker, view.hintTime = label, nil
+        updateControls()
+        if not panel:IsShown() then panel:Show() end
+    else
+        panel:Hide()
+        renderFooter(panel)
+    end
+end
+
+-- A menu is bound to one history entry, not its mutable on-screen rank.
+function B.Speaker()
+    if view and view.speaker then return view.key, view.speaker end
+end
+function B.PauseStick()
+    if view then view.direction = nil end
 end
 
 local function makeHUD()
@@ -737,6 +742,30 @@ local function viewport(frame)
         end
     end
 end
+-- The combat log shrinks the message viewport to make room for its filter
+-- strip. The tab bar stays above the strip, at the primary chat's height.
+-- Keep this offset separate from the message marker's clipping rectangle.
+local function headerTop(region)
+    if not region or query(region.IsVisible, region) == false then return end
+    local y = query(region.GetTop, region)
+    if type(y) == "number" then return y * scaleFor(region) end
+end
+local function promptBottom(frame, top)
+    local dock = frame.isDocked and (field(frame, "dock") or GENERAL_CHAT_DOCK)
+    local id = query(frame.GetID, frame)
+    local tab = id and (query(FCFTab_GetChatTabByID, id) or _G["ChatFrame"..id.."Tab"])
+    local header = max(headerTop(dock) or 0, headerTop(tab) or 0)
+    local filters = headerTop(field(frame, "CombatLogQuickButtonFrame"))
+    if header <= (filters or top) then
+        -- Layout can lag a tab switch. Reserve the usual tab clearance above
+        -- the filters even before the dock or tab returns valid bounds.
+        local primary = field(dock, "primary")
+        local primaryTop = primary and query(primary.GetTop, primary)
+        if type(primaryTop) == "number" then top = max(top, primaryTop * scaleFor(primary)) end
+        top = max(top, filters or top)
+    end
+    return max(top + 32, header + 6)
+end
 local function position(v, frame)
     local top, bottom, left, width, scale = viewport(frame)
     if not top then
@@ -745,12 +774,26 @@ local function position(v, frame)
         v.width = nil
         return
     end
-    v.scale = scale
-    if v.left ~= left or v.width ~= width or v.top ~= top or v.bottom ~= bottom then
-        v.left, v.width, v.top, v.bottom = left, width, top, bottom
+    v.scale, v.top, v.bottom = scale, top, bottom
+    local y = promptBottom(frame, top)
+    if v.left ~= left or v.width ~= width or v.promptY ~= y then
+        v.left, v.width, v.promptY = left, width, y
         panel:ClearAllPoints()
-        panel:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", left + width / 2, top + 32)
+        panel:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", left + width / 2, y)
     end
+end
+-- Anchor beside the chat viewport, not to a native frame with potentially
+-- unavailable geometry. Use the same UIParent units as the message marker.
+function B.PlaceMenu(menu)
+    local v = view
+    menu:ClearAllPoints()
+    if not v or not v.width then menu:SetPoint("CENTER", UIParent); return end
+    local x, y = v.left + v.width + 36, v.bottom + 16
+    local screenWidth = UIParent:GetWidth()
+    if screenWidth and x + menu:GetWidth() + 10 > screenWidth and v.left > menu:GetWidth() + 40 then
+        x = v.left - menu:GetWidth() - 36
+    end
+    menu:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
 end
 local function mark(v, row, top, bottom)
     -- Point at the start of a wrapped message, not its last line. Clip to
@@ -870,17 +913,16 @@ local function refreshSelection(v, move)
     local count, offset = frame:GetNumMessages(), v.offset
     position(v, frame)
     if count < 1 then
-        clearSelection(v, false)
+        if v.rank or v.expired or not panel:IsShown() then clearSelection(v, false) end
         v.offset = 0
         -- Indicate the insertion edge without selecting a player or reusing the last row.
         if v.width then mark(v, nil, leadingBounds(v, frame)) else marker:Hide() end
         return
     end
-    -- X explicitly returns to live chat. If a line aged out, do not
-    -- substitute another speaker until the player deliberately navigates.
+    -- If a line aged out, don't substitute another speaker until the
+    -- player deliberately navigates.
     local rank
-    if move == 0 then rank, offset = 1, 0
-    elseif not v.expired then
+    if not v.expired then
         rank = relocate(v, count)
         -- A new message changes rank, not screen position. Ignore any native
         -- right-stick displacement; only our own intended offset is authoritative.
@@ -968,45 +1010,53 @@ local function refreshSelection(v, move)
     end
 end
 
--- All selection paths (including AddMessage, held-stick repeats and X)
--- must reconcile the input owner, even on an empty or dirty viewport.
-local function refresh(v, move)
-    refreshSelection(v, move)
-    if v.onPanel then v.onPanel(panel:IsShown()) end
+-- Once chat loses focus B.Latest can't run. Release the original frame
+-- directly, never a newly selected tab, and never reopen the input box.
+local function finishScroll(v, latest)
+    if v.locked then unlockScroll(v) end
+    if latest then pcall(scroll, v, 0) end
 end
-
-function B.Stop()
+function B.RestoreScrolling()
+    if deferredScroll and not (InCombatLockdown and InCombatLockdown()) then
+        local old = deferredScroll
+        deferredScroll = nil
+        finishScroll(old, old.latest)
+    end
+end
+function B.Stop(latest)
     local v = view
     view = nil
-    if v then
+    if v and (v.locked or latest) then
         -- Do not retain message handles or alter navigation in combat.
         if InCombatLockdown and InCombatLockdown() then
-            deferredScroll = {frame=v.frame, restoreAllowed=v.restoreAllowed, panelInfo=v.panelInfo}
+            deferredScroll = {frame=v.frame, locked=v.locked, restoreAllowed=v.restoreAllowed,
+                              panelInfo=v.panelInfo, latest=latest}
         else
-            unlockScroll(v)
+            finishScroll(v, latest)
         end
     end
     if marker then marker:Hide() end
     if panel then setSpeaker(nil) end
-    if v and v.onPanel then v.onPanel(false) end
 end
 function B.Active() return view ~= nil end
 function B.Frame() return view and view.frame end
-function B.Start(edit, onPanel)
+function B.Start(edit)
     local frame = chatFor(edit)
     if not frame then return false end
     if not panel then makeHUD() end
     B.RestoreScrolling()
-    view = { frame = frame, edit = edit, onPanel = onPanel }
-    lockScroll(view)
-    refresh(view)
+    -- Chat shortcuts and the HUD are available immediately. Let the client
+    -- own scrolling and don't inspect senders until the first upward gesture.
+    view = { frame = frame, edit = edit, locked = false }
+    position(view, frame)
+    setSpeaker(nil)
     return true
 end
--- R3 is sampled at a lower frequency than native drawing. Correct external
+-- Selection updates run less often than native drawing. Correct external
 -- changes on the intervening frames too, without repeating a stick action.
 function B.PinViewport()
     local v = view
-    if not v or v.expired or not v.rank then return end
+    if not v or not v.locked or v.expired or not v.rank then return end
     local frame = v.frame
     local needsMark = not frame.isDisplayDirty and not frame.isLayoutDirty
         and (not marker or not marker:IsShown() or v.markedKey ~= v.key or v.markedRank ~= v.rank)
@@ -1014,7 +1064,7 @@ function B.PinViewport()
     if chatFor(v.edit) ~= frame then return end
     local count = frame:GetNumMessages()
     if needsMark or count ~= v.count or (v.key and keyAt(frame, count, v.rank) ~= v.key) then
-        refresh(v)
+        refreshSelection(v)
     elseif frame:GetScrollOffset() ~= v.offset then
         scroll(v, v.offset)
     end
@@ -1024,24 +1074,38 @@ function B.Latest()
     if not v or not v.edit:HasFocus() or chatFor(v.edit) ~= v.frame
         or (InCombatLockdown and InCombatLockdown()) or B.MenuOpen() then return end
     v.direction = nil
-    feedback(v)
-    refresh(v, 0)
+    if v.locked then
+        unlockScroll(v)
+        clearSelection(v, false)
+        marker:Hide()
+    end
+    scroll(v, 0)
 end
-function B.Stick(x, y, centered)
+function B.Stick(x, y)
     local v = view
-    if centered then v.direction = nil; return end
     if math.abs(y) <= math.abs(x) * 1.15 then
         if v.direction then v.direction = 0 end -- cancel repeat until neutral
         return
     end
     if v.direction ~= nil or chatFor(v.edit) ~= v.frame then return end
+    local first = not v.locked
+    if first then
+        if y <= 0 or v.frame:GetNumMessages() == 0 then return end
+        lockScroll(v)
+    end
     v.direction = y > 0 and 1 or -1
     v.held, v.delay = 0, .34
-    refresh(v, v.direction)
+    -- relocate() already starts at offset + 1, the bottom visible message.
+    -- Only a subsequent flick or a held-stick repeat should step past it.
+    refreshSelection(v, not first and v.direction)
 end
 function B.Update(elapsed)
     local v = view
     if chatFor(v.edit) ~= v.frame then return false end
+    if not v.locked then
+        position(v, v.frame)
+        return true
+    end
     local move
     if v.hintTime then
         v.hintTime = v.hintTime - elapsed
@@ -1054,7 +1118,7 @@ function B.Update(elapsed)
             v.delay = v.held < 1 and .16 or (v.held < 2 and .10 or .06)
         end
     end
-    refresh(v, move)
+    refreshSelection(v, move)
     return true
 end
 
@@ -1104,11 +1168,6 @@ do
         if style == "Reverse" then return top, left end
         return left, top
     end
-    function B.FaceKeys()
-        local style = inputStyle()
-        local x, y = faceKeys(style)
-        return x, y, style
-    end
     local function faceActions(style, primary, secondary)
         local x, y = faceKeys(style)
         local actions = {}
@@ -1130,7 +1189,7 @@ do
         local db = addon.db
         local manager = GamepadMode and GamepadMode.FrameControlsManager
         local active = manager and manager.isUIFocused and query(manager.GetActiveFrame, manager)
-        return (InCombatLockdown and InCombatLockdown()) or addon.preview or B.Active()
+        return (InCombatLockdown and InCombatLockdown()) or B.Active()
             or (addon.settingsWindow and addon.settingsWindow:IsShown())
             or (addon.Links and addon.Links.IsOpen())
             or (active and active ~= parent) or (not active and friendsPanel and parent ~= friendsPanel)

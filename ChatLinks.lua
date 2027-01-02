@@ -237,12 +237,12 @@ function ns.IsOpen()
     return ns.menu and ns.menu:IsShown()
 end
 function ns.CanUse(box)
-    return addon.db.chatLinksEnabled and box and box:HasFocus() and addon.GetActiveEditBox()==box and not addon.preview
+    return addon.db.chatLinksEnabled and box and box:HasFocus() and addon.GetActiveEditBox()==box
         and not addon.db.diagnosticVisualOnly and not addon.db.diagnosticNoCommands
-        and not InCombatLockdown() and not addon.Browse.MenuOpen() and not addon.Browse.Active()
+        and not InCombatLockdown() and not addon.Browse.MenuOpen()
 end
 
--- Suspend the wheel, not the editor. Only the originating edit box may receive
+-- Suspend browsing, not the editor. Only the originating edit box may receive
 -- an insert; OpenChat would replace a draft and could select another tab.
 function ns.Open(box)
     if not ns.CanUse(box) or ns.IsOpen() then return end
@@ -254,7 +254,7 @@ function ns.Open(box)
             return
         end
     end
-    addon.HideWheel()
+    addon.StopChat('pause')
     ns.box = box
     ns.Show()
 end
